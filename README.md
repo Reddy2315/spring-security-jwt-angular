@@ -13,7 +13,7 @@ DEMO
 
 - **Spring Boot:** Powering Java-based applications with finesse
 - **Spring Security:** Fortifying your system with top-tier authentication and access control
-- **Gradle:** Automating your builds for seamless deployment
+- **Maven:** Automating your builds for seamless deployment
 - **Java:** The backbone of our backend development, ensuring robust functionality
 - **Angular:** Crafting sleek, dynamic views for an unparalleled user experience
 - **TypeScript:** Elevating our frontend with type-checked precision
