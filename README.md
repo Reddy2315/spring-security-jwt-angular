@@ -38,8 +38,8 @@ Before running the project, ensure you have the following prerequisites:
 1. **Clone the repository:** Start by cloning this repository to your local machine using Git.
 
 ```shell
-git clone https://github.com/kpidiba/spring_security
-cd spring-boot-angular-auth
+git clone https://github.com/Reddy2315/spring-security-jwt-angular.git
+cd spring-security-jwt-angular
 ```
 
 - **Backend Setup:**
