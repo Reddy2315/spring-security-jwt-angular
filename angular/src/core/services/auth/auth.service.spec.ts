@@ -22,11 +22,17 @@ describe('AuthService', () => {
     httpMock.verify();
   });
 
-  it('logs in, keeps access token in memory only, and fetches CSRF cookie', () => {
+  it('fetches CSRF cookie before login and keeps access token in memory only', () => {
     let resultRole = '';
     service.login({ username: 'alice', password: 'Password123!' }).subscribe((res) => {
       resultRole = res.role;
     });
+
+    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
+    expect(csrfReq.request.method).toBe('GET');
+    expect(csrfReq.request.withCredentials).toBeTrue();
+    httpMock.expectNone('/api/v1/auth/login');
+    csrfReq.flush({ token: 'csrf-1', headerName: 'X-XSRF-TOKEN', parameterName: '_csrf' });
 
     const loginReq = httpMock.expectOne('/api/v1/auth/login');
     expect(loginReq.request.method).toBe('POST');
@@ -39,9 +45,6 @@ describe('AuthService', () => {
       expires_in: 900,
     });
 
-    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
-    csrfReq.flush({ token: 'csrf-1', headerName: 'X-XSRF-TOKEN', parameterName: '_csrf' });
-
     expect(resultRole).toBe('USER');
     expect(service.isAuthenticated()).toBeTrue();
     expect(service.getToken()).toBe('access-jwt-1');
@@ -50,16 +53,70 @@ describe('AuthService', () => {
     expect(localStorage.getItem('role')).toBeNull();
   });
 
-  it('registers without sending any role field', () => {
+  it('does not submit login when CSRF initialization fails', () => {
+    let capturedStatus: number | undefined;
+    service.login({ username: 'alice', password: 'Password123!' }).subscribe({
+      error: (err) => {
+        capturedStatus = err.status;
+      },
+    });
+
+    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
+    csrfReq.flush({}, { status: 500, statusText: 'Server Error' });
+    httpMock.expectNone('/api/v1/auth/login');
+
+    expect(capturedStatus).toBe(500);
+    expect(service.isAuthenticated()).toBeFalse();
+    expect(service.getToken()).toBeNull();
+  });
+
+  it('fetches CSRF cookie before registering without sending any role field', () => {
     service.register({ username: 'newuser', password: 'Password123!' }).subscribe();
+
+    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
+    httpMock.expectNone('/api/v1/auth/register');
+    csrfReq.flush({ token: 'csrf-2', headerName: 'X-XSRF-TOKEN', parameterName: '_csrf' });
 
     const req = httpMock.expectOne('/api/v1/auth/register');
     expect(req.request.body).toEqual({ username: 'newuser', password: 'Password123!' });
     expect('role' in req.request.body).toBeFalse();
     req.flush({ access_token: 'jwt-2', name: 'newuser', role: 'USER' });
 
-    httpMock.expectOne('/api/v1/auth/csrf').flush({});
     expect(service.hasRole('USER')).toBeTrue();
+  });
+
+  it('does not submit registration when CSRF initialization fails', () => {
+    let capturedStatus: number | undefined;
+    service.register({ username: 'newuser', password: 'Password123!' }).subscribe({
+      error: (err) => {
+        capturedStatus = err.status;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({}, { status: 503, statusText: 'Unavailable' });
+    httpMock.expectNone('/api/v1/auth/register');
+
+    expect(capturedStatus).toBe(503);
+    expect(service.isAuthenticated()).toBeFalse();
+    expect(service.getToken()).toBeNull();
+  });
+
+  it('propagates errors from ensureCsrfCookie instead of swallowing them', () => {
+    let completed = false;
+    let errored = false;
+    service.ensureCsrfCookie().subscribe({
+      next: () => {
+        completed = true;
+      },
+      error: () => {
+        errored = true;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({}, { status: 500, statusText: 'Server Error' });
+
+    expect(completed).toBeFalse();
+    expect(errored).toBeTrue();
   });
 
   it('initializes session via refresh cookie and handles unauthorized cleanly', () => {
@@ -78,26 +135,94 @@ describe('AuthService', () => {
     expect(service.sessionInitialized()).toBeTrue();
   });
 
-  it('logs out via backend and clears in-memory session', () => {
-    service.login({ username: 'bob', password: 'Password123!' }).subscribe();
-    httpMock.expectOne('/api/v1/auth/login').flush({
-      access_token: 'jwt-bob',
-      name: 'bob',
-      role: 'ADMIN',
-    });
-    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+  it('fetches CSRF cookie, logs out via backend, and clears session only after success', () => {
+    loginAs('bob', 'ADMIN', 'jwt-bob');
     expect(service.isAuthenticated()).toBeTrue();
 
-    service.logout().subscribe();
-    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+    let completed = false;
+    service.logout().subscribe({
+      next: () => {
+        completed = true;
+      },
+    });
+
+    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
+    httpMock.expectNone('/api/v1/auth/logout');
+    csrfReq.flush({});
+
     const logoutReq = httpMock.expectOne('/api/v1/auth/logout');
     expect(logoutReq.request.method).toBe('POST');
     expect(logoutReq.request.withCredentials).toBeTrue();
+    // Session must remain active until backend confirms logout.
+    expect(service.isAuthenticated()).toBeTrue();
+
     logoutReq.flush(null, { status: 204, statusText: 'No Content' });
 
+    expect(completed).toBeTrue();
     expect(service.isAuthenticated()).toBeFalse();
     expect(service.getToken()).toBeNull();
     expect(service.userRole()).toBeNull();
+  });
+
+  it('propagates 403 logout failure and preserves local session', () => {
+    loginAs('bob', 'ADMIN', 'jwt-bob');
+
+    let capturedStatus: number | undefined;
+    service.logout().subscribe({
+      error: (err) => {
+        capturedStatus = err.status;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+    httpMock
+      .expectOne('/api/v1/auth/logout')
+      .flush({}, { status: 403, statusText: 'Forbidden' });
+
+    expect(capturedStatus).toBe(403);
+    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.getToken()).toBe('jwt-bob');
+    expect(service.userRole()).toBe('ADMIN');
+  });
+
+  it('propagates 500 logout failure and preserves local session', () => {
+    loginAs('bob', 'ADMIN', 'jwt-bob');
+
+    let capturedStatus: number | undefined;
+    service.logout().subscribe({
+      error: (err) => {
+        capturedStatus = err.status;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+    httpMock
+      .expectOne('/api/v1/auth/logout')
+      .flush({}, { status: 500, statusText: 'Server Error' });
+
+    expect(capturedStatus).toBe(500);
+    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.getToken()).toBe('jwt-bob');
+    expect(service.userRole()).toBe('ADMIN');
+  });
+
+  it('does not call logout API and preserves session when CSRF fetch fails', () => {
+    loginAs('bob', 'ADMIN', 'jwt-bob');
+
+    let capturedStatus: number | undefined;
+    service.logout().subscribe({
+      error: (err) => {
+        capturedStatus = err.status;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({}, { status: 502, statusText: 'Bad Gateway' });
+    httpMock.expectNone('/api/v1/auth/logout');
+
+    expect(capturedStatus).toBe(502);
+    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.getToken()).toBe('jwt-bob');
+    expect(service.userRole()).toBe('ADMIN');
   });
 
   it('restores session via HttpOnly refresh cookie after reload or restart', () => {
@@ -142,4 +267,14 @@ describe('AuthService', () => {
 
     expect(results).toEqual(['shared-jwt', 'shared-jwt']);
   });
+
+  function loginAs(username: string, role: string, accessToken: string): void {
+    service.login({ username, password: 'Password123!' }).subscribe();
+    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+    httpMock.expectOne('/api/v1/auth/login').flush({
+      access_token: accessToken,
+      name: username,
+      role,
+    });
+  }
 });

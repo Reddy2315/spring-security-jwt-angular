@@ -19,6 +19,18 @@
   padding: 0 8px;
 }
 
+.logout-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background-color: #fdecea;
+  color: #611a15;
+  border-bottom: 1px solid #f5c6cb;
+  font-size: 14px;
+}
+
 @media (max-width: 600px) {
   .user-badge {
     display: none;

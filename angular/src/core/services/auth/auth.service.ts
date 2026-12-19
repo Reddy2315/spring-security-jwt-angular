@@ -68,10 +68,7 @@ export class AuthService {
   ensureCsrfCookie(): Observable<void> {
     return this.http
       .get(`${this.apiUrl}/auth/csrf`, { withCredentials: true })
-      .pipe(
-        map(() => void 0),
-        catchError(() => of(void 0))
-      );
+      .pipe(map(() => void 0));
   }
 
   /**
@@ -102,16 +99,14 @@ export class AuthService {
   }
 
   login(auth: AuthenticationRequest): Observable<AuthenticationResponse> {
-    return this.http
-      .post<AuthenticationResponse>(`${this.apiUrl}/auth/login`, auth, {
-        withCredentials: true,
-      })
-      .pipe(
-        tap((response) => this.applyAuthResponse(response)),
-        switchMap((response) =>
-          this.ensureCsrfCookie().pipe(map(() => response))
-        )
-      );
+    return this.ensureCsrfCookie().pipe(
+      switchMap(() =>
+        this.http.post<AuthenticationResponse>(`${this.apiUrl}/auth/login`, auth, {
+          withCredentials: true,
+        })
+      ),
+      tap((response) => this.applyAuthResponse(response))
+    );
   }
 
   register(data: RegisterRequest): Observable<AuthenticationResponse> {
@@ -119,16 +114,14 @@ export class AuthService {
       username: data.username,
       password: data.password,
     };
-    return this.http
-      .post<AuthenticationResponse>(`${this.apiUrl}/auth/register`, payload, {
-        withCredentials: true,
-      })
-      .pipe(
-        tap((response) => this.applyAuthResponse(response)),
-        switchMap((response) =>
-          this.ensureCsrfCookie().pipe(map(() => response))
-        )
-      );
+    return this.ensureCsrfCookie().pipe(
+      switchMap(() =>
+        this.http.post<AuthenticationResponse>(`${this.apiUrl}/auth/register`, payload, {
+          withCredentials: true,
+        })
+      ),
+      tap((response) => this.applyAuthResponse(response))
+    );
   }
 
   fetchCurrentUser(): Observable<User> {
@@ -197,7 +190,6 @@ export class AuthService {
           { withCredentials: true }
         )
       ),
-      catchError(() => of(void 0)),
       tap(() => this.clearSession())
     );
   }

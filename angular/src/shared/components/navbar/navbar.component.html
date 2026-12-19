@@ -6,10 +6,17 @@
       <a mat-button routerLink="/">HOME</a>
       <a mat-button routerLink="/access">ACCESS</a>
       <span class="user-badge">{{ authService.currentUser()?.username }} ({{ authService.currentUser()?.role }})</span>
-      <button mat-button type="button" (click)="logout()">LOGOUT</button>
+      <button mat-button type="button" [disabled]="isLoggingOut" (click)="logout()">LOGOUT</button>
     } @else {
       <a mat-button routerLink="/signup">REGISTER</a>
       <a mat-button routerLink="/login">LOGIN</a>
     }
   </div>
 </mat-toolbar>
+
+@if (logoutError) {
+  <div class="logout-error" role="alert">
+    <span>{{ logoutError }}</span>
+    <button mat-button type="button" [disabled]="isLoggingOut" (click)="logout()">RETRY</button>
+  </div>
+}

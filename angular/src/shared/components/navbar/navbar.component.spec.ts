@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService, SessionUser } from 'src/core/services/auth/auth.service';
 import { NavbarComponent } from './navbar.component';
 
@@ -45,7 +45,7 @@ describe('NavbarComponent', () => {
     expect(text).not.toContain('LOGOUT');
   });
 
-  it('shows user badge and logs out cleanly when signed in', () => {
+  it('shows user badge and navigates to /login after successful logout', () => {
     authState.set(true);
     userState.set({ username: 'alice', role: 'USER' });
     fixture.detectChanges();
@@ -55,7 +55,47 @@ describe('NavbarComponent', () => {
     expect(text).toContain('LOGOUT');
 
     fixture.componentInstance.logout();
+    fixture.detectChanges();
+
     expect(logoutSpy).toHaveBeenCalledTimes(1);
     expect(router.navigate).toHaveBeenCalledWith(['/login']);
+    expect((fixture.nativeElement as HTMLElement).querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('displays alert and keeps authenticated UI without navigating when logout fails', () => {
+    authState.set(true);
+    userState.set({ username: 'alice', role: 'USER' });
+    logoutSpy.and.returnValue(throwError(() => ({ status: 500 })));
+    fixture.detectChanges();
+
+    fixture.componentInstance.logout();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const alert = host.querySelector('[role="alert"]');
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('alice (USER)');
+    expect(host.textContent).toContain('LOGOUT');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain('Logout failed on the server');
+  });
+
+  it('clears error and navigates to /login when retry succeeds', () => {
+    authState.set(true);
+    userState.set({ username: 'alice', role: 'USER' });
+    logoutSpy.and.returnValue(throwError(() => ({ status: 403 })));
+    fixture.detectChanges();
+
+    fixture.componentInstance.logout();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[role="alert"]')).not.toBeNull();
+
+    logoutSpy.and.returnValue(of(void 0));
+    fixture.componentInstance.logout();
+    fixture.detectChanges();
+
+    expect(logoutSpy).toHaveBeenCalledTimes(2);
+    expect(router.navigate).toHaveBeenCalledWith(['/login']);
+    expect((fixture.nativeElement as HTMLElement).querySelector('[role="alert"]')).toBeNull();
   });
 });
