@@ -99,4 +99,47 @@ describe('AuthService', () => {
     expect(service.getToken()).toBeNull();
     expect(service.userRole()).toBeNull();
   });
+
+  it('restores session via HttpOnly refresh cookie after reload or restart', () => {
+    let initializedState: boolean | undefined;
+    service.initializeSession().subscribe((state) => {
+      initializedState = state;
+    });
+
+    httpMock.expectOne('/api/v1/auth/csrf').flush({});
+    const refreshReq = httpMock.expectOne('/api/v1/auth/refresh-token');
+    expect(refreshReq.request.method).toBe('POST');
+    expect(refreshReq.request.withCredentials).toBeTrue();
+    refreshReq.flush({
+      access_token: 'restored-jwt',
+      name: 'alice',
+      role: 'USER',
+      token_type: 'Bearer',
+      expires_in: 900,
+    });
+
+    expect(initializedState).toBeTrue();
+    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.getToken()).toBe('restored-jwt');
+    expect(service.hasRole('USER')).toBeTrue();
+  });
+
+  it('shares a single in-flight refresh request across concurrent callers', () => {
+    const results: Array<string | null> = [];
+    service.refreshAccessToken().subscribe((t) => results.push(t));
+    service.refreshAccessToken().subscribe((t) => results.push(t));
+
+    const csrfReq = httpMock.expectOne('/api/v1/auth/csrf');
+    csrfReq.flush({});
+    const refreshReq = httpMock.expectOne('/api/v1/auth/refresh-token');
+    refreshReq.flush({
+      access_token: 'shared-jwt',
+      name: 'alice',
+      role: 'USER',
+      token_type: 'Bearer',
+      expires_in: 900,
+    });
+
+    expect(results).toEqual(['shared-jwt', 'shared-jwt']);
+  });
 });

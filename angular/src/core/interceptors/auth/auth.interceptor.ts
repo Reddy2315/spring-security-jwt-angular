@@ -91,7 +91,18 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               return throwError(() => error);
             }
             const retryReq = cloneWithSecurityHeaders(req, newToken, apiUrl);
-            return next(retryReq);
+            return next(retryReq).pipe(
+              catchError((retryError: unknown) => {
+                if (
+                  retryError instanceof HttpErrorResponse &&
+                  retryError.status === 401
+                ) {
+                  authService.clearSession();
+                  router.navigate(['/login']);
+                }
+                return throwError(() => retryError);
+              })
+            );
           })
         );
       }

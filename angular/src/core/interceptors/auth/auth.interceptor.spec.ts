@@ -100,4 +100,25 @@ describe('authInterceptor', () => {
     expect(authServiceSpy.clearSession).toHaveBeenCalledTimes(1);
     expect(router.navigate).toHaveBeenCalledWith(['/login']);
   });
+
+  it('does not loop infinitely if the retried request still returns 401', () => {
+    authServiceSpy.refreshAccessToken.and.returnValue(of('refreshed-token'));
+
+    let errored = false;
+    http.get('/api/v1/users').subscribe({
+      error: () => {
+        errored = true;
+      },
+    });
+
+    httpMock.expectOne('/api/v1/users').flush({}, { status: 401, statusText: 'Unauthorized' });
+    const retry = httpMock.expectOne('/api/v1/users');
+    expect(retry.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
+    retry.flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    expect(errored).toBeTrue();
+    expect(authServiceSpy.refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(authServiceSpy.clearSession).toHaveBeenCalledTimes(1);
+    expect(router.navigate).toHaveBeenCalledWith(['/login']);
+  });
 });

@@ -53,6 +53,7 @@ public class SecurityConfiguration {
 
     private final AuthenticationProvider authenticationProvider;
     private final LogoutHandler logoutHandler;
+    private final JwtProperties jwtProperties;
 
     @Value("${application.security.cors.allowed-origins:http://localhost:4200}")
     private String allowedOriginsRaw;
@@ -61,6 +62,10 @@ public class SecurityConfiguration {
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         CookieCsrfTokenRepository csrfTokenRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
         csrfTokenRepository.setCookiePath("/");
+        JwtProperties.CookieConfig cookieConfig = jwtProperties.getCookie();
+        csrfTokenRepository.setCookieCustomizer(cookie -> cookie
+                .secure(cookieConfig.isSecure())
+                .sameSite(cookieConfig.getSameSite()));
 
         http
                 .cors(Customizer.withDefaults())

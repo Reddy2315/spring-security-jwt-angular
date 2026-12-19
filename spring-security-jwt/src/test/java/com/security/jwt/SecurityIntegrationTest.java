@@ -441,6 +441,9 @@ class SecurityIntegrationTest {
                 .andReturn();
         Cookie cookie = result.getResponse().getCookie("XSRF-TOKEN");
         assertThat(cookie).isNotNull();
+        assertThat(cookie.getPath()).isEqualTo("/");
+        assertThat(cookie.getAttribute("SameSite")).isEqualTo("Lax");
+        assertThat(cookie).isNotNull();
         JsonNode node = jsonMapper.readTree(result.getResponse().getContentAsString());
         // SPAs (including Angular HttpClient) read the XSRF-TOKEN cookie value and send it in the header.
         return new CsrfPair(cookie, node.get("headerName").asString(), cookie.getValue());

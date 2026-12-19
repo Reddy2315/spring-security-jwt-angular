@@ -139,6 +139,21 @@ cd spring-security-jwt
 ```
 Runs unit and Spring Boot integration tests against H2 (PostgreSQL compatibility mode) with Flyway migrations and Hibernate `ddl-auto: validate`.
 
+To also run the real PostgreSQL integration suite (`PostgresIntegrationTest` and `PostgresMigrationCompatibilityTest`), set the PostgreSQL test environment variables (automatically configured in Backend CI with a `postgres:17-alpine` service container):
+```powershell
+$env:POSTGRES_TEST_JDBC_URL = "jdbc:postgresql://localhost:5432/security_jwt_test"
+$env:POSTGRES_TEST_USERNAME = "ci_test"
+$env:POSTGRES_TEST_PASSWORD = "<password>"
+.\mvnw.cmd clean verify
+```
+
+#### Pre-migration duplicate username check (existing databases)
+Flyway `V2__hardening_tokens_and_constraints.sql` adds unique index `uk_app_user_username` on `app_user(username)`. It fails fast without deleting or merging rows if duplicates exist. Before upgrading an existing database, run:
+```sql
+SELECT username, COUNT(*) FROM app_user GROUP BY username HAVING COUNT(*) > 1;
+```
+Resolve any duplicates explicitly before running `V2`.
+
 ### Frontend
 ```bash
 cd angular
@@ -151,8 +166,20 @@ npm run build
 
 ## Deployment & Security Recommendations
 
+### Cookie Settings: Same-Site vs Cross-Site Deployments
+
+Both the `refresh_token` cookie (`HttpOnly`, `Path=/api/v1/auth`) and the `XSRF-TOKEN` cookie (`HttpOnly=false`, `Path=/`) derive `Secure` and `SameSite` from `AUTH_COOKIE_SECURE` and `AUTH_COOKIE_SAME_SITE`.
+
+| Deployment Topology | Recommended Settings | Notes |
+| --- | --- | --- |
+| **Local dev (Angular proxy `http://localhost:4200/api`)** | `SPRING_PROFILES_ACTIVE=dev`, `AUTH_COOKIE_SECURE=false`, `AUTH_COOKIE_SAME_SITE=Lax` | Same-origin via `proxy.conf.json`; `document.cookie` can read `XSRF-TOKEN`. |
+| **Production same-origin (reverse proxy serving SPA + `/api/v1`) — Recommended** | `SPRING_PROFILES_ACTIVE=prod`, `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAME_SITE=Strict` | Best security posture. Browser stores/sends both cookies over HTTPS, and Angular reads `XSRF-TOKEN` from `document.cookie`. |
+| **Production same-site subdomains (`app.example.com` + `api.example.com`)** | `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAME_SITE=Lax` or `Strict`, exact `CORS_ALLOWED_ORIGINS=https://app.example.com` | **CSRF caveat**: `document.cookie` on `app.example.com` cannot read a host-only `XSRF-TOKEN` cookie set by `api.example.com`; either proxy `/api` under `app.example.com` (recommended) or update the frontend to cache the `token` field returned by `GET /api/v1/auth/csrf` in memory and send it in `X-XSRF-TOKEN`. |
+| **Production cross-site (different eTLD+1, e.g., `app.foo.com` + `api.bar.com`)** | `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAME_SITE=None`, exact `CORS_ALLOWED_ORIGINS=https://app.foo.com` | Browsers increasingly block third-party cookies; `document.cookie` cannot read `XSRF-TOKEN` across sites. Prefer a same-origin BFF/reverse proxy instead of cross-site cookies. |
+
+### General Hardening
 - Always run with `SPRING_PROFILES_ACTIVE=prod`, HTTPS enabled, `AUTH_COOKIE_SECURE=true`, and `AUTH_COOKIE_SAME_SITE=Strict`.
-- Rotate `JWT_SECRET` using a cryptographically random 256-bit (or larger) Base64 key stored in a secret manager.
+- Rotate `JWT_SECRET` using a cryptographically random 256-bit (or larger) Base64 key stored in a secret manager. Any credentials or JWT secret previously committed to public Git history must be treated as compromised and rotated immediately.
 - Never commit `spring-security-jwt-angular.env` or any real credentials.
 - Configure exact production origins in `CORS_ALLOWED_ORIGINS` (no wildcards, no trailing slashes).
 - Keep automated Dependabot PRs and CI vulnerability scans enabled.

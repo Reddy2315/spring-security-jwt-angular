@@ -18,6 +18,20 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: security_jwt_test
+          POSTGRES_USER: ci_test
+          POSTGRES_PASSWORD: ci_ephemeral_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ci_test -d security_jwt_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     defaults:
       run:
         working-directory: spring-security-jwt
@@ -34,11 +48,15 @@ jobs:
           cache: 'maven'
           cache-dependency-path: spring-security-jwt/pom.xml
 
-      - name: Run Maven clean verify
+      - name: Run Maven clean verify (including PostgreSQL integration tests)
+        env:
+          POSTGRES_TEST_JDBC_URL: jdbc:postgresql://localhost:5432/security_jwt_test
+          POSTGRES_TEST_USERNAME: ci_test
+          POSTGRES_TEST_PASSWORD: ci_ephemeral_test_password
         run: ./mvnw -B clean verify
 
       - name: Scan backend dependencies for vulnerabilities
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: 'fs'
           scan-ref: 'spring-security-jwt'
