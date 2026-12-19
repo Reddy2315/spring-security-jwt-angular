@@ -20,11 +20,22 @@ spring:
       ddl-auto: validate
     generate-ddl: false
     open-in-view: false
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
-    baseline-on-migrate: true
-    baseline-version: 0
+    show-sql: false
+
+# Prevent ambient DEBUG environment variables from dumping tokens, DTOs, or JDBC URLs.
+debug: false
+trace: false
+
+logging:
+  level:
+    root: INFO
+    com.security.jwt: INFO
+    org.springframework.web: WARN
+    org.springframework.security: WARN
+    org.springframework.core.env: WARN
+    org.hibernate.SQL: WARN
+    org.hibernate.orm.jdbc.bind: OFF
+    org.hibernate.orm.connections.pooling: WARN
 
 application:
   security:

@@ -1,3 +1,11 @@
+spring:
+  jpa:
+    hibernate:
+      # Auto-creates/updates schema on an empty local dev DB without dropping existing data on restart.
+      ddl-auto: update
+    generate-ddl: true
+    show-sql: false
+
 application:
   security:
     jwt:

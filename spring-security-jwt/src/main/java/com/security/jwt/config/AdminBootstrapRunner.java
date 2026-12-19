@@ -51,6 +51,6 @@ public class AdminBootstrapRunner implements ApplicationRunner {
                 .role(Role.ADMIN)
                 .build();
         userRepository.save(admin);
-        log.info("Bootstrapped initial ADMIN user '{}'", normalized);
+        log.info("Bootstrapped initial ADMIN account successfully");
     }
 }

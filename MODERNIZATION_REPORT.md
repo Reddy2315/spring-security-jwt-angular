@@ -17,8 +17,6 @@ Base branch: `main` (untouched)
   - `spring-boot-starter-webmvc` (modular Boot 4 starter)
   - `spring-boot-starter-validation`
   - `spring-boot-starter-oauth2-resource-server` (Nimbus JOSE + JWT)
-  - `spring-boot-starter-flyway`
-  - `flyway-database-postgresql`
   - `spring-boot-starter-webmvc-test` (test scope)
   - `com.h2database:h2` (test scope, PostgreSQL compatibility mode)
 - **Replaced**: `spring-security-test` → `spring-boot-starter-security-test`
@@ -54,8 +52,9 @@ Base branch: `main` (untouched)
 6. **HttpOnly cookies & CSRF protection**: Refresh tokens delivered via `HttpOnly` cookie (`Path=/api/v1/auth`, `Secure` configurable and `true` in `prod`, `SameSite=Lax` in `dev` / `Strict` in `prod`). Implemented `CookieCsrfTokenRepository.withHttpOnlyFalse()` with `SpaCsrfTokenRequestHandler` enforcing CSRF on `/auth/refresh-token` and `/auth/logout`.
 7. **Fixed logout endpoint**: Corrected `logoutUrl("/api/v1/auth/logout")` (which previously doubled to `/api/v1/api/v1/auth/logout` under context path `/api/v1`) to `/auth/logout`, revoking both access and refresh token family and clearing the refresh cookie (`204 No Content`).
 8. **Password & error-handling hardening**: Single `PasswordEncoder` bean (`BCryptPasswordEncoder` preserving legacy hashes), excluded password/token fields from `toString()`, changed failed login status from `404` to generic `401 Unauthorized`, and added security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`).
-9. **Controlled database schema management**: Replaced Hibernate `ddl-auto: update` with `ddl-auto: validate` and non-destructive Flyway migrations (`V1__baseline_schema.sql`, `V2__hardening_tokens_and_constraints.sql`).
-10. **Frontend security fixes**:
+9. **Database schema management (no Flyway)**: Uses Hibernate `ddl-auto: update` in `dev` and test profiles (creating tables, sequences, constraints, and indexes automatically on an empty DB without dropping data on restart) and keeps `prod` strictly at `ddl-auto: validate` (with initialization DDL documented in `README.md`).
+10. **Console logging hardening**: Explicitly sets `debug: false`, `trace: false`, `spring.jpa.show-sql: false`, and safe logger levels (`org.springframework.web: WARN`, `org.springframework.security: WARN`, `org.springframework.core.env: WARN`, `org.hibernate.SQL: WARN`, `org.hibernate.orm.jdbc.bind: OFF`, `org.hibernate.orm.connections.pooling: WARN`), plus `@ToString(exclude = "accessToken")` on `AuthenticationResponse`, so ambient `DEBUG` environment variables cannot expose JDBC URLs, JWTs, CSRF tokens, or auth DTOs.
+11. **Frontend security fixes**:
     - Removed `{{ validateForm.value | json }}` plaintext password leaks from Login and Register templates
     - Removed public role selector from `RegisterComponent`
     - Eliminated `localStorage` storage of tokens and mutable roles; moved access token & session state strictly to in-memory Angular signals restored via silent refresh
@@ -127,7 +126,7 @@ Result: **`BUILD SUCCESS`**
 
 - **Root**: `.gitignore`, `.env.example`, `README.md`, `MODERNIZATION_AUDIT.md`, `MODERNIZATION_REPORT.md`, `spring-security-jwt-angular.env` (gitignored, local only)
 - **CI**: `.github/workflows/backend-ci.yml`, `.github/workflows/frontend-ci.yml`, `.github/dependabot.yml`
-- **Backend**: `pom.xml`, `application*.yml`, Flyway `V1` & `V2` SQL migrations, `SecurityApplication`, `ApplicationConfig`, `JwtProperties`, `JwtConfig`, `JwtService`, `SpaCsrfTokenRequestHandler`, `RefreshCookieService`, `SecurityConfiguration`, `AdminBootstrapRunner`, `AuthController`, `AdminController`, `CustomExceptonHandler`, `DuplicateUsernameException`, `ForbiddenRoleException`, `User`, `Token`, `TokenCategory`, `RegisterRequest`, `AuthenticationRequest`, `AuthenticationResponse`, `AdminCreateUserRequest`, `TokenRepository`, `TokenHashService`, `TokenCleanupService`, `AuthenticationService`, `LogoutService`, `UserService`, `SecurityIntegrationTest`, `TokenLifecycleUnitTest`, `application-test.yml` (removed `JwtAuthentificationFilter`, `WebConfig`, empty `TestApplicationTests`)
+- **Backend**: `pom.xml`, `application*.yml`, `SecurityApplication`, `ApplicationConfig`, `JwtProperties`, `JwtConfig`, `JwtService`, `SpaCsrfTokenRequestHandler`, `RefreshCookieService`, `SecurityConfiguration`, `AdminBootstrapRunner`, `AuthController`, `AdminController`, `CustomExceptonHandler`, `DuplicateUsernameException`, `ForbiddenRoleException`, `User`, `Token`, `TokenCategory`, `RegisterRequest`, `AuthenticationRequest`, `AuthenticationResponse`, `AdminCreateUserRequest`, `TokenRepository`, `TokenHashService`, `TokenCleanupService`, `AuthenticationService`, `LogoutService`, `UserService`, `SecurityIntegrationTest`, `PostgresIntegrationTest`, `PostgresFreshSchemaTest`, `TokenLifecycleUnitTest`, `application-test.yml`, `application-test-postgres.yml` (removed `JwtAuthentificationFilter`, `WebConfig`, empty `TestApplicationTests`, and Flyway migrations/dependencies)
 - **Frontend**: `package.json`, `package-lock.json`, `angular.json`, `tsconfig.json`, `proxy.conf.json`, `environments/*`, `index.html`, `styles.css`, `main.ts`, `app.component.*`, models, `AuthService`, `RoleService`, `authInterceptor`, `authGuard`, `noAuthGuard`, `RoleDirective`, `NavbarComponent`, `LoginComponent`, `RegisterComponent`, `HomeComponent`, `AccessComponent`, and all 12 spec files (removed `TokenInterceptor`, `TokenExpiredServiceService`, duplicate `DestroyService`s)
 
 ---
@@ -135,7 +134,7 @@ Result: **`BUILD SUCCESS`**
 ## 7. Known Limitations & Follow-Up Recommendations
 
 1. **Test database**: Backend integration tests run against H2 in PostgreSQL compatibility mode (`MODE=PostgreSQL`) so they execute reproducibly without Docker. Running the same suite against a live PostgreSQL instance (or Testcontainers in CI with Docker) is recommended before production rollout.
-2. **Existing PostgreSQL schema**: Flyway uses `baseline-on-migrate: true` (`baseline-version: 0`) and additive SQL so existing `app_user` and `token` rows remain intact. Validate `V1`/`V2` against a staging copy of production data before deploying.
+2. **Production PostgreSQL schema initialization**: Flyway was intentionally removed; `prod` stays at `ddl-auto: validate`. Run the initialization DDL documented in `README.md` before starting production against an empty database.
 3. **End-to-end live verification**: Live browser testing against a running PostgreSQL + Spring Boot + Angular stack was not executed in this environment because no PostgreSQL database credentials/service were verified; run the manual smoke checklist in `README.md` against your local PostgreSQL instance.
 4. **Original local JWT secret**: The original `JWT_SECRET` was preserved in gitignored `spring-security-jwt-angular.env` per request. Rotate it with a strong random Base64 key (`openssl rand -base64 48`) for any shared or production environment.
 5. **Dev-only npm audit advisories**: `npm audit` reports 1 high (`tar`) and 19 moderate advisories solely inside build/test tooling (`@angular/cli`, `@angular/build`, `karma`). Keep Dependabot enabled to pick up upstream fixes.

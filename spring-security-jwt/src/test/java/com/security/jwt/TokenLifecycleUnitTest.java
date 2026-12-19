@@ -8,6 +8,7 @@ import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
 import com.security.jwt.config.JwtProperties;
+import com.security.jwt.models.request.AuthenticationResponse;
 import com.security.jwt.services.TokenHashService;
 
 class TokenLifecycleUnitTest {
@@ -52,5 +53,17 @@ class TokenLifecycleUnitTest {
                 .hasSize(64)
                 .isEqualTo(service.sha256Hex(t1))
                 .isNotEqualTo(service.sha256Hex(t2));
+    }
+
+    @Test
+    void authenticationResponseToStringExcludesAccessToken() {
+        AuthenticationResponse response = AuthenticationResponse.builder()
+                .accessToken("super-secret-jwt-value")
+                .tokenType("Bearer")
+                .expiresIn(900L)
+                .name("alice")
+                .role("USER")
+                .build();
+        assertThat(response.toString()).doesNotContain("super-secret-jwt-value");
     }
 }

@@ -1,3 +1,11 @@
+spring:
+  jpa:
+    hibernate:
+      # Production must never auto-modify schema; initialize empty prod DB using documented DDL.
+      ddl-auto: validate
+    generate-ddl: false
+    show-sql: false
+
 application:
   security:
     jwt:

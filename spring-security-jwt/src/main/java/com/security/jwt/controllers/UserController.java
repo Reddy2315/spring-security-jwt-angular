@@ -20,6 +20,6 @@ public class UserController {
 
     @GetMapping
     public ResponseEntity<List<UserResponse>> getUsers() {
-        return ResponseEntity.ok(userService.getAll());
+        return ResponseEntity.ok(userService.getAllUsers());
     }
 }

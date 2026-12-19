@@ -1,6 +1,6 @@
 # Spring Security JWT + Angular (Modernized Full-Stack Application)
 
-A full-stack authentication and role-based authorization application built with **Java 25 LTS**, **Spring Boot 4.2.1**, **Spring Security 7.2**, **PostgreSQL** (with **Flyway** migrations), and **Angular 21.2 LTS**.
+A full-stack authentication and role-based authorization application built with **Java 25 LTS**, **Spring Boot 4.2.1**, **Spring Security 7.2**, **PostgreSQL** (with **Hibernate/JPA** schema management), and **Angular 21.2 LTS**.
 
 ---
 
@@ -17,7 +17,7 @@ A full-stack authentication and role-based authorization application built with 
 | Backend | Spring Boot | `4.2.1` |
 | Web / Security | Spring Framework / Spring Security | `7.1.x` / `7.2.x` (Boot-managed) |
 | JWT | Nimbus JOSE + JWT (OAuth2 Resource Server) | Boot-managed (JJWT removed due to CVE-2026-142242) |
-| Database / Migrations | PostgreSQL + Flyway | Boot-managed |
+| Database | PostgreSQL (Hibernate/JPA) | Boot-managed |
 | Frontend | Angular / Angular Material / CDK | `21.2.28` / `21.2.14` |
 | TypeScript | TypeScript | `5.9.3` |
 | Node.js | Node.js LTS | `22.x` (`>=20.19` / `>=22.12` / `>=24.0`) |
@@ -55,7 +55,52 @@ Hard-coded secrets have been removed from `spring-security-jwt/src/main/resource
    CREATE DATABASE "spring-security-jwt";
    ```
 
-Flyway migrations (`V1__baseline_schema.sql` and `V2__hardening_tokens_and_constraints.sql`) run automatically on startup and preserve existing `app_user` and `token` rows.
+In the **`dev`** profile (`application-dev.yml`), Hibernate uses `ddl-auto: update` to automatically create required tables (`app_user`, `token`), sequences (`app_user_seq`, `token_seq`), constraints, and indexes against an empty local PostgreSQL database without dropping existing data on restart.
+
+In the **`prod`** profile (`application-prod.yml`), Hibernate stays strictly at `ddl-auto: validate` (`generate-ddl: false`) and never alters schemas automatically. Before starting production against an empty PostgreSQL database, execute the schema initialization DDL below (or export it from your JPA entities):
+
+```sql
+CREATE SEQUENCE IF NOT EXISTS app_user_seq START WITH 1 INCREMENT BY 50;
+CREATE SEQUENCE IF NOT EXISTS token_seq START WITH 1 INCREMENT BY 50;
+
+CREATE TABLE IF NOT EXISTS app_user (
+    id INTEGER NOT NULL,
+    username VARCHAR(255) NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    role VARCHAR(255) NOT NULL,
+    CONSTRAINT pk_app_user PRIMARY KEY (id),
+    CONSTRAINT uk_app_user_username UNIQUE (username)
+);
+
+CREATE TABLE IF NOT EXISTS token (
+    id BIGINT NOT NULL,
+    token VARCHAR(255),
+    token_hash VARCHAR(64),
+    token_category VARCHAR(16) NOT NULL,
+    jti VARCHAR(64),
+    family_id VARCHAR(64),
+    issued_at TIMESTAMP WITH TIME ZONE,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    revoked_at TIMESTAMP WITH TIME ZONE,
+    replaced_by_id BIGINT,
+    expired BOOLEAN NOT NULL,
+    revoked BOOLEAN NOT NULL,
+    token_type VARCHAR(255),
+    app_user_id INTEGER,
+    CONSTRAINT pk_token PRIMARY KEY (id),
+    CONSTRAINT fk_token_app_user FOREIGN KEY (app_user_id) REFERENCES app_user (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_token_hash ON token (token_hash);
+CREATE INDEX IF NOT EXISTS idx_token_jti ON token (jti);
+CREATE INDEX IF NOT EXISTS idx_token_family_id ON token (family_id);
+CREATE INDEX IF NOT EXISTS idx_token_user_id ON token (app_user_id);
+CREATE INDEX IF NOT EXISTS idx_token_expires_at ON token (expires_at);
+```
+
+### Console Logging Security
+
+`application.yml` explicitly sets `debug: false`, `trace: false`, `spring.jpa.show-sql: false`, and safe logger levels (`org.springframework.web: WARN`, `org.springframework.security: WARN`, `org.springframework.core.env: WARN`, `org.hibernate.SQL: WARN`, `org.hibernate.orm.jdbc.bind: OFF`, `org.hibernate.orm.connections.pooling: WARN`) so ambient `DEBUG` environment variables cannot expose JDBC URLs, raw JWTs, CSRF tokens, or request payloads in console output. Sensitive DTO and entity fields (`password`, `token`, `tokenHash`, `accessToken`) are also excluded from `toString()`.
 
 ---
 
@@ -137,22 +182,15 @@ All routes are served under `/api/v1`.
 cd spring-security-jwt
 .\mvnw.cmd clean verify
 ```
-Runs unit and Spring Boot integration tests against H2 (PostgreSQL compatibility mode) with Flyway migrations and Hibernate `ddl-auto: validate`.
+Runs unit and Spring Boot integration tests against H2 (PostgreSQL compatibility mode) with Hibernate `ddl-auto: update`.
 
-To also run the real PostgreSQL integration suite (`PostgresIntegrationTest` and `PostgresMigrationCompatibilityTest`), set the PostgreSQL test environment variables (automatically configured in Backend CI with a `postgres:17-alpine` service container):
+To also run the real PostgreSQL integration suite (`PostgresIntegrationTest` and `PostgresFreshSchemaTest`), set the PostgreSQL test environment variables (automatically configured in Backend CI with a `postgres:17-alpine` service container):
 ```powershell
 $env:POSTGRES_TEST_JDBC_URL = "jdbc:postgresql://localhost:5432/security_jwt_test"
 $env:POSTGRES_TEST_USERNAME = "ci_test"
 $env:POSTGRES_TEST_PASSWORD = "<password>"
 .\mvnw.cmd clean verify
 ```
-
-#### Pre-migration duplicate username check (existing databases)
-Flyway `V2__hardening_tokens_and_constraints.sql` adds unique index `uk_app_user_username` on `app_user(username)`. It fails fast without deleting or merging rows if duplicates exist. Before upgrading an existing database, run:
-```sql
-SELECT username, COUNT(*) FROM app_user GROUP BY username HAVING COUNT(*) > 1;
-```
-Resolve any duplicates explicitly before running `V2`.
 
 ### Frontend
 ```bash

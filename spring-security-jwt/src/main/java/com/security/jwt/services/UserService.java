@@ -2,6 +2,7 @@ package com.security.jwt.services;
 
 import java.util.List;
 
+import com.security.jwt.models.auth.Role;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,13 @@ public class UserService {
     @Transactional(readOnly = true)
     public List<UserResponse> getAll() {
         return userRepository.findAll().stream()
+                .map(this::convertToResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserResponse> getAllUsers() {
+        return userRepository.findByRole(Role.USER).stream()
                 .map(this::convertToResponse)
                 .toList();
     }

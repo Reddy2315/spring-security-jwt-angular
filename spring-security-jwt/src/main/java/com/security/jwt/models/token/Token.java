@@ -12,6 +12,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
@@ -24,7 +25,13 @@ import lombok.Setter;
 import lombok.ToString;
 
 @Entity
-@Table(name = "token")
+@Table(name = "token", indexes = {
+        @Index(name = "idx_token_hash", columnList = "token_hash"),
+        @Index(name = "idx_token_jti", columnList = "jti"),
+        @Index(name = "idx_token_family_id", columnList = "family_id"),
+        @Index(name = "idx_token_user_id", columnList = "app_user_id"),
+        @Index(name = "idx_token_expires_at", columnList = "expires_at")
+})
 @Getter
 @Setter
 @Builder
