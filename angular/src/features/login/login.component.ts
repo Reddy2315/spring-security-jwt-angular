@@ -1,21 +1,12 @@
-import { Component, OnInit, inject } from '@angular/core';
-import {
-  FormBuilder,
-  FormGroup,
-  Validators,
-  ReactiveFormsModule,
-} from '@angular/forms';
-import { Router } from '@angular/router';
-import { AuthService } from '../../core/services/auth/auth.service';
-import { CommonModule, JsonPipe } from '@angular/common';
-import { MatButtonModule } from '@angular/material/button';
-import { MatInputModule } from '@angular/material/input';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { takeUntil } from 'rxjs';
-import { DestroyService } from 'src/core/services/destroy/destroy.service';
-import { AuthenticationResponse } from 'src/core/models/AuthentificationResponse';
-import { RoleService } from 'src/core/services/role/role.service';
 import { HttpErrorResponse } from '@angular/common/http';
+import { Component, DestroyRef, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { Router, RouterLink } from '@angular/router';
+import { AuthService } from 'src/core/services/auth/auth.service';
 
 @Component({
   selector: 'app-login',
@@ -27,58 +18,50 @@ import { HttpErrorResponse } from '@angular/common/http';
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
-    JsonPipe,
-    CommonModule
+    RouterLink,
   ],
 })
-export class LoginComponent implements OnInit {
-  validateForm!: FormGroup;
-  errorMessage: string = ''; // To hold error messages
-  private destroyService = inject(DestroyService);
-  private authService = inject(AuthService);
-  private router = inject(Router);
-  private roleService = inject(RoleService);
-  private fb = inject(FormBuilder);
+export class LoginComponent {
+  private readonly authService = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
 
-  ngOnInit() {
-    this.validateForm = this.fb.group({
-      username: [null, [Validators.required]],
-      password: [null, [Validators.required]],
-    });
-  }
+  errorMessage = '';
+  isSubmitting = false;
 
-  login() {
+  readonly validateForm = this.fb.nonNullable.group({
+    username: ['', [Validators.required]],
+    password: ['', [Validators.required]],
+  });
+
+  login(): void {
+    if (this.validateForm.invalid || this.isSubmitting) {
+      return;
+    }
     this.errorMessage = '';
+    this.isSubmitting = true;
+
     this.authService
-      .login(this.validateForm.value)
-      .pipe(takeUntil(this.destroyService.onDestroy$))
+      .login(this.validateForm.getRawValue())
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (response) => {
-          this.authService.loginUser(response.access_token, response.name);
+        next: () => {
+          this.isSubmitting = false;
+          this.validateForm.reset();
           this.router.navigate(['/']);
-          this.roleService.setUserRole(response.role);
-          console.log(response.role);
-          this.reset();
         },
         error: (err: HttpErrorResponse) => {
-          // Extract error message from response
-          if (err.error instanceof ErrorEvent) {
-            // Client-side error
-            this.errorMessage = err.error.message;
-          } else {
-            // Server-side error
-            this.errorMessage =
-              err.error || err.message || 'Invalid credentials';
-          }
-          console.error(err);
-        },
-        complete() {
-          console.info('Authentification success');
+          this.isSubmitting = false;
+          this.errorMessage =
+            err.error?.message ||
+            (typeof err.error === 'string' ? err.error : '') ||
+            'Invalid credentials';
         },
       });
   }
 
-  reset() {
+  reset(): void {
     this.validateForm.reset();
     this.errorMessage = '';
   }

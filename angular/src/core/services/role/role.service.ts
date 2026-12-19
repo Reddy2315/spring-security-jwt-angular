@@ -1,19 +1,21 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
+import { AuthService } from 'src/core/services/auth/auth.service';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class RoleService {
+  private readonly authService = inject(AuthService);
 
-  setUserRole(role: string) {
-    localStorage.setItem("role", role);
-  }
-
-  getUserRole(){
-    return localStorage.getItem("role");
+  getUserRole(): string | null {
+    return this.authService.userRole();
   }
 
   hasRole(role: string): boolean {
-    return localStorage.getItem("role") == role;
+    return this.authService.hasRole(role);
+  }
+
+  hasAnyRole(roles: string[]): boolean {
+    return this.authService.hasAnyRole(roles);
   }
 }

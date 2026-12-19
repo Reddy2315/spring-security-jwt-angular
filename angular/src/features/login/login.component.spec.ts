@@ -1,23 +1,62 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-
+import { provideRouter, Router } from '@angular/router';
+import { of, throwError } from 'rxjs';
+import { AuthService } from 'src/core/services/auth/auth.service';
 import { LoginComponent } from './login.component';
 
 describe('LoginComponent', () => {
   let component: LoginComponent;
   let fixture: ComponentFixture<LoginComponent>;
+  let authServiceSpy: jasmine.SpyObj<AuthService>;
+  let router: Router;
 
   beforeEach(async () => {
+    authServiceSpy = jasmine.createSpyObj<AuthService>('AuthService', ['login']);
     await TestBed.configureTestingModule({
-    imports: [LoginComponent]
-})
-    .compileComponents();
+      imports: [LoginComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: authServiceSpy },
+      ],
+    }).compileComponents();
 
     fixture = TestBed.createComponent(LoginComponent);
     component = fixture.componentInstance;
+    router = TestBed.inject(Router);
+    spyOn(router, 'navigate');
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('never renders typed password in the DOM', () => {
+    component.validateForm.setValue({ username: 'alice', password: 'SuperSecretPassword!' });
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('SuperSecretPassword!');
+  });
+
+  it('navigates to / on successful login', () => {
+    authServiceSpy.login.and.returnValue(
+      of({ access_token: 'jwt', name: 'alice', role: 'USER' })
+    );
+    component.validateForm.setValue({ username: 'alice', password: 'Password123!' });
+    component.login();
+
+    expect(authServiceSpy.login).toHaveBeenCalledWith({
+      username: 'alice',
+      password: 'Password123!',
+    });
+    expect(router.navigate).toHaveBeenCalledWith(['/']);
+  });
+
+  it('displays error message on failed login', () => {
+    authServiceSpy.login.and.returnValue(
+      throwError(() => new HttpErrorResponse({ status: 401, error: { message: 'Invalid credentials' } }))
+    );
+    component.validateForm.setValue({ username: 'alice', password: 'wrong' });
+    component.login();
+    fixture.detectChanges();
+
+    expect(component.errorMessage).toBe('Invalid credentials');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Invalid credentials');
   });
 });

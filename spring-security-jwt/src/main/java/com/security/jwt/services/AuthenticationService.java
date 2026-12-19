@@ -1,17 +1,20 @@
 package com.security.jwt.services;
 
-import java.io.IOException;
+import java.time.Instant;
+import java.util.UUID;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.security.jwt.config.JwtProperties;
 import com.security.jwt.config.JwtService;
+import com.security.jwt.config.RefreshCookieService;
+import com.security.jwt.dto.UserResponse;
+import com.security.jwt.exception.DuplicateUsernameException;
+import com.security.jwt.exception.ForbiddenRoleException;
 import com.security.jwt.exception.InvalidTokenException;
 import com.security.jwt.models.auth.Role;
 import com.security.jwt.models.auth.User;
@@ -19,148 +22,194 @@ import com.security.jwt.models.request.AuthenticationRequest;
 import com.security.jwt.models.request.AuthenticationResponse;
 import com.security.jwt.models.request.RegisterRequest;
 import com.security.jwt.models.token.Token;
+import com.security.jwt.models.token.TokenCategory;
 import com.security.jwt.models.token.TokenType;
 import com.security.jwt.repository.TokenRepository;
 import com.security.jwt.repository.UserRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
-@Configuration
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthenticationService {
-        private final UserRepository userRepository;
-        private final TokenRepository tokenRepository;
-        private final JwtService jwtService;
-        private final AuthenticationManager authenticationManager;
 
+    private final UserRepository userRepository;
+    private final TokenRepository tokenRepository;
+    private final JwtService jwtService;
+    private final JwtProperties jwtProperties;
+    private final TokenHashService tokenHashService;
+    private final RefreshCookieService refreshCookieService;
+    private final AuthenticationManager authenticationManager;
+    private final PasswordEncoder passwordEncoder;
 
-        @Bean
-        public BCryptPasswordEncoder passwordEncoder() {
-                return new BCryptPasswordEncoder();
+    @Transactional
+    public AuthenticationResponse register(RegisterRequest request, HttpServletResponse response) {
+        String requestedRole = request.getRole();
+        if (requestedRole != null && !requestedRole.isBlank()
+                && !Role.USER.name().equalsIgnoreCase(requestedRole.trim())) {
+            throw new ForbiddenRoleException("Public registration only allows the USER role");
         }
 
-        public AuthenticationResponse register(RegisterRequest request) {
-
-                // NOTE:Check the role
-                Role role;
-                switch (request.getRole()) {
-                        case "USER":
-                                role = Role.USER;
-                                break;
-                        case "ADMIN":
-                                role = Role.ADMIN;
-                                break;
-                        case "CLIENT":
-                                role = Role.CLIENT;
-                                break;
-                        default:
-                                throw new IllegalArgumentException("Invalid role: ");
-                }
-
-                // NOTE: CREATE USER
-                var user = User.builder()
-                                .username(request.getUsername())
-                                .password(passwordEncoder().encode(request.getPassword()))
-                                .role(role)
-                                .build();
-                var savedUser = userRepository.save(user);
-                // NOTE:GENERATE TOKEN
-
-                var jwtToken = jwtService.generateToken(user);
-                var token = createToken(savedUser, jwtToken, TokenType.BEARER);
-                this.tokenRepository.save(token);
-
-                var refreshToken = jwtService.generateRefreshToken(user);
-                var tokenRefresh = createToken(savedUser, refreshToken, TokenType.BEARER);
-                this.tokenRepository.save(tokenRefresh);
-
-                return AuthenticationResponse.builder()
-                                .accessToken(jwtToken)
-                                .refreshToken(refreshToken)
-                                .name(user.getUsername())
-                                .role(user.getRole().toString())
-                                .build();
+        String normalizedUsername = request.getUsername().trim();
+        if (userRepository.existsUserByUsername(normalizedUsername)) {
+            throw new DuplicateUsernameException("Username is already taken");
         }
 
-        public AuthenticationResponse login(AuthenticationRequest request) throws IOException {
-                authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(request
-                                .getUsername(), request.getPassword()));
-                var user = userRepository.findByUsername(request.getUsername())
-                                .orElseThrow();
-                
-                //NOTE: REVOKE ALL USER TOKEN
-                this.revokeAllUserTokens(user);
+        User user = User.builder()
+                .username(normalizedUsername)
+                .password(passwordEncoder.encode(request.getPassword()))
+                .role(Role.USER)
+                .build();
+        User savedUser = userRepository.saveAndFlush(user);
 
-                // NOTE:GENERATE TOKEN
-                var jwtToken = jwtService.generateToken(user);
-                var token = createToken(user, jwtToken, TokenType.BEARER);
-                this.tokenRepository.save(token);
+        String familyId = UUID.randomUUID().toString();
+        return issueTokenPair(savedUser, familyId, response);
+    }
 
-                var refreshToken = jwtService.generateRefreshToken(user);
-                var tokenRefresh = createToken(user, refreshToken, TokenType.BEARER);
-                this.tokenRepository.save(tokenRefresh);
+    @Transactional
+    public AuthenticationResponse login(AuthenticationRequest request, HttpServletResponse response) {
+        String normalizedUsername = request.getUsername().trim();
+        authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(normalizedUsername, request.getPassword()));
 
-                return AuthenticationResponse.builder()
-                                .role(user.getRole()
-                                                .toString())
-                                .name(user.getUsername())
-                                .accessToken(jwtToken)
-                                .refreshToken(refreshToken)
-                                .build();
-        }
+        User user = userRepository.findByUsername(normalizedUsername)
+                .orElseThrow(() -> new InvalidTokenException("Invalid credentials"));
 
-        public void refreshToken(HttpServletRequest request, HttpServletResponse response) {
-                final String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-                final String refreshToken;
-                final String username;
-                if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-                        return;
-                }
-                refreshToken = authHeader.substring(7);
-                username = jwtService.extractUsername(refreshToken);
-                try {
-                        if (username != null) {
-                                var user = this.userRepository.findByUsername(username).orElseThrow();
-                                if (jwtService.isTokenValid(refreshToken, user)) {
-                                        var accessToken = jwtService.generateToken(user);
+        // Rotate session cleanly by issuing a fresh token family
+        tokenRepository.revokeAllUserTokens(user.getId(), Instant.now());
 
-                                        var token = createToken(user, accessToken, TokenType.BEARER);
-                                        this.tokenRepository.save(token);
-                                        var authResponse = AuthenticationResponse.builder()
-                                                        .accessToken(accessToken)
-                                                        .refreshToken(refreshToken)
-                                                        .name(user.getUsername())
-                                                        .role(user.getRole().toString())
-                                                        .build();
-                                        new ObjectMapper().writeValue(response.getOutputStream(), authResponse);
-                                }
-                        }
-                } catch (Exception e) {
-                        throw new InvalidTokenException("refresh token expired");
-                }
-        }
+        String familyId = UUID.randomUUID().toString();
+        return issueTokenPair(user, familyId, response);
+    }
 
-        private Token createToken(User savedUser, String refreshToken, TokenType bearer) {
-                return Token.builder().user(savedUser)
-                                .tokenType(TokenType.BEARER)
-                                .revoked(false)
-                                .expired(false)
-                                .token(refreshToken)
-                                .build();
-        }
-
-        private void revokeAllUserTokens(User user){
-                var validUserTokens = this.tokenRepository.findAllValidTokensByUser(user.getId());
-                if (validUserTokens.isEmpty()){
-                        return;
-                }
-                validUserTokens.forEach(token -> {
-                        token.setExpired(true);
-                        token.setRevoked(true);
+    @Transactional(noRollbackFor = InvalidTokenException.class)
+    public AuthenticationResponse refreshToken(HttpServletRequest request, HttpServletResponse response) {
+        String rawRefreshToken = refreshCookieService.extractRefreshToken(request)
+                .orElseThrow(() -> {
+                    refreshCookieService.clearRefreshCookie(response);
+                    return new InvalidTokenException("Refresh token is missing");
                 });
-                this.tokenRepository.saveAll(validUserTokens);
+
+        String tokenHash = tokenHashService.sha256Hex(rawRefreshToken);
+        Token storedToken = tokenRepository
+                .findForUpdateByTokenHashAndCategory(tokenHash, TokenCategory.REFRESH)
+                .orElseThrow(() -> {
+                    refreshCookieService.clearRefreshCookie(response);
+                    return new InvalidTokenException("Invalid refresh token");
+                });
+
+        Instant now = Instant.now();
+
+        // Reuse detection: presenting an already-rotated or revoked refresh token revokes the entire family.
+        if (storedToken.isRevoked() || storedToken.getReplacedById() != null) {
+            if (storedToken.getFamilyId() != null) {
+                log.warn("Refresh token reuse detected for family {}; revoking family", storedToken.getFamilyId());
+                tokenRepository.revokeTokenFamily(storedToken.getFamilyId(), now);
+            }
+            refreshCookieService.clearRefreshCookie(response);
+            throw new InvalidTokenException("Refresh token reuse detected; session revoked");
         }
 
+        if (storedToken.isExpired()
+                || (storedToken.getExpiresAt() != null && !storedToken.getExpiresAt().isAfter(now))) {
+            storedToken.setExpired(true);
+            storedToken.setRevoked(true);
+            storedToken.setRevokedAt(now);
+            tokenRepository.save(storedToken);
+            refreshCookieService.clearRefreshCookie(response);
+            throw new InvalidTokenException("Refresh token expired");
+        }
+
+        User user = userRepository.findById(storedToken.getUser().getId())
+                .orElseThrow(() -> {
+                    refreshCookieService.clearRefreshCookie(response);
+                    return new InvalidTokenException("User no longer exists");
+                });
+        String familyId = storedToken.getFamilyId() != null
+                ? storedToken.getFamilyId()
+                : UUID.randomUUID().toString();
+
+        // Revoke previous active tokens in this family so old access/refresh tokens cannot linger
+        tokenRepository.revokeTokenFamily(familyId, now);
+
+        IssuedPair pair = persistTokenPair(user, familyId, now);
+        storedToken.setExpired(true);
+        storedToken.setRevoked(true);
+        storedToken.setRevokedAt(now);
+        storedToken.setReplacedById(pair.refreshEntity().getId());
+        tokenRepository.save(storedToken);
+
+        refreshCookieService.addRefreshCookie(response, pair.rawRefreshToken());
+        return pair.response();
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse getCurrentUser(String username) {
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new InvalidTokenException("Authenticated user not found"));
+        return UserResponse.builder()
+                .id(user.getId())
+                .username(user.getUsername())
+                .role(user.getRole().name())
+                .build();
+    }
+
+    private AuthenticationResponse issueTokenPair(User user, String familyId, HttpServletResponse response) {
+        IssuedPair pair = persistTokenPair(user, familyId, Instant.now());
+        refreshCookieService.addRefreshCookie(response, pair.rawRefreshToken());
+        return pair.response();
+    }
+
+    private IssuedPair persistTokenPair(User user, String familyId, Instant now) {
+        JwtService.IssuedAccessToken accessToken = jwtService.issueAccessToken(user);
+
+        Token accessEntity = Token.builder()
+                .user(user)
+                .tokenCategory(TokenCategory.ACCESS)
+                .tokenType(TokenType.BEARER)
+                .jti(accessToken.jti())
+                .tokenHash(tokenHashService.sha256Hex(accessToken.jti()))
+                .familyId(familyId)
+                .issuedAt(accessToken.issuedAt())
+                .expiresAt(accessToken.expiresAt())
+                .expired(false)
+                .revoked(false)
+                .build();
+        tokenRepository.save(accessEntity);
+
+        String rawRefreshToken = tokenHashService.generateOpaqueToken();
+        Instant refreshExpiresAt = now.plusMillis(jwtProperties.getRefreshToken().getExpiration());
+        Token refreshEntity = Token.builder()
+                .user(user)
+                .tokenCategory(TokenCategory.REFRESH)
+                .tokenType(TokenType.BEARER)
+                .tokenHash(tokenHashService.sha256Hex(rawRefreshToken))
+                .familyId(familyId)
+                .issuedAt(now)
+                .expiresAt(refreshExpiresAt)
+                .expired(false)
+                .revoked(false)
+                .build();
+        Token savedRefresh = tokenRepository.save(refreshEntity);
+
+        AuthenticationResponse response = AuthenticationResponse.builder()
+                .accessToken(accessToken.tokenValue())
+                .tokenType("Bearer")
+                .expiresIn(accessToken.expiresInSeconds())
+                .name(user.getUsername())
+                .role(user.getRole().name())
+                .build();
+
+        return new IssuedPair(response, rawRefreshToken, savedRefresh);
+    }
+
+    private record IssuedPair(
+            AuthenticationResponse response,
+            String rawRefreshToken,
+            Token refreshEntity) {
+    }
 }

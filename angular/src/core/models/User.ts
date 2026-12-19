@@ -1,4 +1,5 @@
 export interface User {
-    username:string;
-    password:string;
+  id: number;
+  username: string;
+  role: string;
 }

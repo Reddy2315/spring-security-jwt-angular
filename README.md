@@ -1,195 +1,159 @@
-# Java Spring Boot and Angular Project -  APIs with Spring Security and JWT
+# Spring Security JWT + Angular (Modernized Full-Stack Application)
 
-## Introduction
+A full-stack authentication and role-based authorization application built with **Java 25 LTS**, **Spring Boot 4.2.1**, **Spring Security 7.2**, **PostgreSQL** (with **Flyway** migrations), and **Angular 21.2 LTS**.
 
-This repository contains a Java Spring Boot and Angular project that implements simple signup and login APIs with Spring Security and JWT (JSON Web Tokens). The project aims to demonstrate how to build a secure authentication system using Spring Boot for the backend and Angular for the frontend.The backend is developed with Java Spring Boot, which provides robust security features through Spring Security, and the 
-frontend is built with Angular, providing a user-friendly interface to interact with the signup and login APIs.
+---
 
-DEMO
+## Architecture
 
-### WHAT IT DOES
+- **Backend (`spring-security-jwt/`)**: Stateless Spring Web MVC REST API under context path `/api/v1` using Spring Security OAuth2 Resource Server (Nimbus JOSE + JWT `HS256` with strict `iss`, `aud`, `exp`, `nbf`, `typ`, `token_type`, and database `jti` revocation validation). Refresh tokens are opaque, cryptographically random, SHA-256 hashed in PostgreSQL, rotated atomically per use with reuse detection, and delivered via `HttpOnly` cookies protected by CSRF tokens.
+- **Frontend (`angular/`)**: Angular 21 standalone application using Signals, functional guards (`authGuard`, `noAuthGuard`), a single functional `authInterceptor` (withCredentials, `X-XSRF-TOKEN`, single-flight silent refresh on `401`), and in-memory access tokens (no tokens or privileged roles stored in `localStorage`).
 
-## Cutting-edge Tech Arsenal 🚀
+## Technology Versions
 
-- **Spring Boot:** Powering Java-based applications with finesse
-- **Spring Security:** Fortifying your system with top-tier authentication and access control
-- **Maven:** Automating your builds for seamless deployment
-- **Java:** The backbone of our backend development, ensuring robust functionality
-- **Angular:** Crafting sleek, dynamic views for an unparalleled user experience
-- **TypeScript:** Elevating our frontend with type-checked precision
+| Layer | Technology | Version |
+| --- | --- | --- |
+| JDK | Java LTS | `25` |
+| Backend | Spring Boot | `4.2.1` |
+| Web / Security | Spring Framework / Spring Security | `7.1.x` / `7.2.x` (Boot-managed) |
+| JWT | Nimbus JOSE + JWT (OAuth2 Resource Server) | Boot-managed (JJWT removed due to CVE-2026-142242) |
+| Database / Migrations | PostgreSQL + Flyway | Boot-managed |
+| Frontend | Angular / Angular Material / CDK | `21.2.28` / `21.2.14` |
+| TypeScript | TypeScript | `5.9.3` |
+| Node.js | Node.js LTS | `22.x` (`>=20.19` / `>=22.12` / `>=24.0`) |
 
-## Features
+---
 
-- User signup with email and password
-- User login with email and password
-- JWT-based authentication for secure API access
-- Token-based session management
+## Prerequisites
 
-## Requirements
+- **JDK 25 LTS** (set `JAVA_HOME` to your JDK 25 directory)
+- **PostgreSQL** (running locally or via Docker)
+- **Node.js 22.x** and **npm 10+**
+- **Chrome** (optional, for running Karma unit tests in headless mode)
 
-Before running the project, ensure you have the following prerequisites:
+---
 
-- Java Development Kit (JDK) 17 or higher
-- Node.js and npm (Node Package Manager)
-- Angular CLI (Command Line Interface)
+## Environment Configuration
 
-## Setup Instructions
+Hard-coded secrets have been removed from `spring-security-jwt/src/main/resources/application.yml`.
 
-1. **Clone the repository:** Start by cloning this repository to your local machine using Git.
+1. Copy `.env.example` to `spring-security-jwt-angular.env` (this file is gitignored and must never be committed):
+   - `DB_URL` — JDBC URL (e.g. `jdbc:postgresql://localhost:5432/spring-security-jwt`)
+   - `DB_USERNAME` — PostgreSQL username
+   - `DB_PASSWORD` — PostgreSQL password
+   - `JWT_SECRET` — Base64-encoded HMAC secret (at least 256 bits / 32 bytes; generate with `openssl rand -base64 48`)
+   - `JWT_ISSUER` / `JWT_AUDIENCE` — expected JWT issuer and audience claims
+   - `JWT_EXPIRATION_MS` — access token TTL (default `900000` = 15 minutes)
+   - `JWT_REFRESH_EXPIRATION_MS` — refresh token TTL (default `604800000` = 7 days)
+   - `CORS_ALLOWED_ORIGINS` — comma-separated exact origins without trailing slashes (e.g. `http://localhost:4200`)
+   - `AUTH_COOKIE_SECURE` — `false` for local HTTP dev, `true` for production HTTPS
+   - `AUTH_COOKIE_SAME_SITE` — `Lax` (dev) or `Strict` (prod)
+   - `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` — optional one-time admin bootstrap (disabled unless both are set; password must be ≥ 12 characters)
 
-```shell
-git clone https://github.com/Reddy2315/spring-security-jwt-angular.git
-cd spring-security-jwt-angular
+2. Create the PostgreSQL database:
+   ```sql
+   CREATE DATABASE "spring-security-jwt";
+   ```
+
+Flyway migrations (`V1__baseline_schema.sql` and `V2__hardening_tokens_and_constraints.sql`) run automatically on startup and preserve existing `app_user` and `token` rows.
+
+---
+
+## Running Locally
+
+### Backend
+
+Load the variables from `spring-security-jwt-angular.env` into your shell, then start Spring Boot:
+
+**PowerShell:**
+```powershell
+Get-Content .\spring-security-jwt-angular.env | ForEach-Object {
+  if ($_ -match '^([^#=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim()) }
+}
+cd spring-security-jwt
+.\mvnw.cmd spring-boot:run
 ```
 
-- **Backend Setup:**
-  
-  - Open the backend project in your preferred Java IDE (Eclipse, IntelliJ, etc.).
-  - Configure your database settings in `src/main/resources/application.properties`.
-  - maven install all dependencies
-  - Run the Spring Boot application to start the backend server.
-  
-  ```bash
-  mvn install
-  ```
-  
-  - Create database **security** or **custom database**
-
-- **Frontend Setup:**
-  
-  - Navigate to the `Client` folder.
-  - Install the required dependencies by running:
-  
-  ```shell
-  npm install
-  ```
-
-- Update the API base URL in `src/environments/environment.ts` to match your backend server URL.
-
-- **Running the Application:**
-  
-  - To start the Angular development server, run:
-  
-  ```shell
-  ng serve
-  ```
-2. Visit `http://localhost:4200` in your web browser to access the application.
-
-## Usage
-
-1. **Signup:**
-   
-   - Open the application in your web browser and click on the "Sign Up" button.
-   - Enter your email address and password, then click "Register."
-   - Upon successful registration, you will be redirected to the login page.
-
-2. **Login:**
-   
-   - On the login page, enter your registered email address and password.
-   - Click on the "Login" button.
-   - If the provided credentials are correct, you will be redirected to the dashboard.
-
-3. **Dashboard:**
-   
-   - The dashboard displays a welcome message and other user-specific information.
-   - The dashboard makes authenticated API requests to the backend using JWT.
-
-**USE TOKEN IN REQUEST INSOMNIA**
-
-- go to header ,first input Authorization ,second section "Bearer $token"
-
-### DEPENDENCIES
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-	<modelVersion>4.0.0</modelVersion>
-	<parent>
-		<groupId>org.springframework.boot</groupId>
-		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>3.5.10</version>
-		<relativePath/> <!-- lookup parent from repository -->
-	</parent>
-	<groupId>com.security</groupId>
-	<artifactId>security-jwt</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
-	<name>spring-security-jwt</name>
-	<description>Demo project for Spring Boot Security</description>
-	<properties>
-		<java.version>21</java.version>
-	</properties>
-	<dependencies>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-jpa</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-web</artifactId>
-		</dependency>
-
-		<dependency>
-			<groupId>org.postgresql</groupId>
-			<artifactId>postgresql</artifactId>
-			<scope>runtime</scope>
-		</dependency>
-
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.security</groupId>
-			<artifactId>spring-security-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-		<dependency>
-			<groupId>io.jsonwebtoken</groupId>
-			<artifactId>jjwt-jackson</artifactId>
-			<version>0.12.3</version>
-			<scope>runtime</scope>
-		</dependency>
-		<dependency>
-			<groupId>io.jsonwebtoken</groupId>
-			<artifactId>jjwt-impl</artifactId>
-			<version>0.12.3</version>
-			<scope>runtime</scope>
-		</dependency>
-		<dependency>
-			<groupId>io.jsonwebtoken</groupId>
-			<artifactId>jjwt-api</artifactId>
-			<version>0.12.3</version>
-		</dependency>
-
-		<dependency>
-			<groupId>org.projectlombok</groupId>
-			<artifactId>lombok</artifactId>
-			<scope>annotationProcessor</scope>
-			<optional>true</optional>
-		</dependency>
-	</dependencies>
-
-	<build>
-		<plugins>
-			<plugin>
-				<groupId>org.springframework.boot</groupId>
-				<artifactId>spring-boot-maven-plugin</artifactId>
-			</plugin>
-		</plugins>
-	</build>
-
-</project>
-
+**macOS / Linux:**
+```bash
+set -a && source spring-security-jwt-angular.env && set +a
+cd spring-security-jwt
+./mvnw spring-boot:run
 ```
 
-## Contributing
+The API listens on `http://localhost:8080/api/v1`.
 
-Contributions to this project are welcome! If you find any issues or have suggestions for improvements, please open an issue or submit a pull request.
+### Frontend
 
-When contributing, please follow the existing code style, and provide detailed information about your changes or additions.
+```bash
+cd angular
+npm ci
+npm start
+```
+
+Open `http://localhost:4200`. The dev server uses `angular/proxy.conf.json` to proxy `/api` to `http://localhost:8080`, keeping cookies same-origin in local development.
+
+---
+
+## API Endpoints
+
+All routes are served under `/api/v1`.
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/auth/csrf` | Public | Issues `XSRF-TOKEN` cookie for cookie-authenticated endpoints |
+| `POST` | `/api/v1/auth/register` | Public | Registers a `USER` account only (rejects `ADMIN`/`CLIENT` with `403`, duplicate with `409`); sets HttpOnly refresh cookie |
+| `POST` | `/api/v1/auth/login` | Public | Authenticates user (`401` on failure), returns short-lived access JWT, sets HttpOnly refresh cookie |
+| `POST` | `/api/v1/auth/refresh-token` | Refresh cookie + CSRF | Atomically rotates refresh token (reuse revokes entire family) and returns new access JWT |
+| `POST` | `/api/v1/auth/logout` | Cookie/Bearer + CSRF | Revokes token family and clears refresh cookie (`204 No Content`) |
+| `GET` | `/api/v1/auth/me` | Authenticated | Returns current user `{ id, username, role }` (never password hash) |
+| `GET` | `/api/v1/users` | Authenticated | Returns list of users (`id`, `username`, `role`) |
+| `GET/POST/PUT/DELETE` | `/api/v1/admin` | `ROLE_ADMIN` + `admin:*` | Admin resource endpoints |
+| `POST` | `/api/v1/admin/users` | `ROLE_ADMIN` + `admin:create` | Protected user/admin provisioning endpoint |
+| `GET/POST/PUT/DELETE` | `/api/v1/client` | `client:*` authority (`CLIENT`, `ADMIN`) | Client resource endpoints |
+
+---
+
+## Authentication & Authorization Flow
+
+1. **Login / Registration**: Backend issues a 15-minute signed HS256 JWT (`access_token`) and a 7-day opaque refresh token stored as a SHA-256 hash in PostgreSQL and sent exclusively in an `HttpOnly` cookie (`Path=/api/v1/auth`).
+2. **Public registration hardening**: Public `/auth/register` always assigns `USER`. Attempts to pass `role: "ADMIN"` or `role: "CLIENT"` return `403 Forbidden`.
+3. **API requests**: Angular keeps `access_token` in memory and sends `Authorization: Bearer <token>`. The backend verifies signature, algorithm (`HS256`), `iss`, `aud`, `exp`/`nbf`, `typ`, `token_type`, and active `jti` status in PostgreSQL.
+4. **Silent refresh & reuse detection**: On reload or `401`, Angular fetches `/auth/csrf` and posts to `/auth/refresh-token` with `withCredentials: true` and `X-XSRF-TOKEN`. Presenting an already-rotated/revoked refresh token revokes the entire token family immediately.
+5. **Logout**: Calling `POST /api/v1/auth/logout` with CSRF revokes the token family and clears the refresh cookie.
+
+### Roles
+
+- `USER`: `ROLE_USER` (authenticated dashboard access)
+- `CLIENT`: `ROLE_CLIENT` + `client:read`, `client:create`, `client:update`, `client:delete`
+- `ADMIN`: `ROLE_ADMIN` + all `admin:*` and `client:*` permissions
+
+---
+
+## Testing & Verification
+
+### Backend
+```powershell
+cd spring-security-jwt
+.\mvnw.cmd clean verify
+```
+Runs unit and Spring Boot integration tests against H2 (PostgreSQL compatibility mode) with Flyway migrations and Hibernate `ddl-auto: validate`.
+
+### Frontend
+```bash
+cd angular
+npm ci
+npm test -- --watch=false --browsers=ChromeHeadless
+npm run build
+```
+
+---
+
+## Deployment & Security Recommendations
+
+- Always run with `SPRING_PROFILES_ACTIVE=prod`, HTTPS enabled, `AUTH_COOKIE_SECURE=true`, and `AUTH_COOKIE_SAME_SITE=Strict`.
+- Rotate `JWT_SECRET` using a cryptographically random 256-bit (or larger) Base64 key stored in a secret manager.
+- Never commit `spring-security-jwt-angular.env` or any real credentials.
+- Configure exact production origins in `CORS_ALLOWED_ORIGINS` (no wildcards, no trailing slashes).
+- Keep automated Dependabot PRs and CI vulnerability scans enabled.
+- Apply rate limiting and account lockout controls at the API gateway/reverse proxy for `/auth/login` and `/auth/register`.

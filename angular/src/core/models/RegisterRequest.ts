@@ -1,5 +1,4 @@
-export class RegisterRequest{
-    username!:string;
-    password!:string;
-    role!:string;
+export interface RegisterRequest {
+  username: string;
+  password: string;
 }

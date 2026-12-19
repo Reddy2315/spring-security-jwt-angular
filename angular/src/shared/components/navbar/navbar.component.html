@@ -1,13 +1,15 @@
 <mat-toolbar color="primary" class="flex justify-content-between">
-    <a mat-button routerLink="/">ANGULAR UI</a>
-    <a mat-button routerLink="/signup">REGISTER</a>
-    <a mat-button routerLink="/access">ACCESS</a>
+  <a mat-button routerLink="/">ANGULAR UI</a>
 
-    <div *ngIf="check; else emptyList">
-        <a mat-button routerLink="/login">LOGIN</a>
-    </div>
-
-    <ng-template #emptyList>
-        <a mat-button (click)="logout()">LOGOUT</a>
-    </ng-template>
+  <div class="nav-links">
+    @if (authService.isAuthenticated()) {
+      <a mat-button routerLink="/">HOME</a>
+      <a mat-button routerLink="/access">ACCESS</a>
+      <span class="user-badge">{{ authService.currentUser()?.username }} ({{ authService.currentUser()?.role }})</span>
+      <button mat-button type="button" (click)="logout()">LOGOUT</button>
+    } @else {
+      <a mat-button routerLink="/signup">REGISTER</a>
+      <a mat-button routerLink="/login">LOGIN</a>
+    }
+  </div>
 </mat-toolbar>

@@ -1,26 +1,43 @@
-import { Directive, Input, TemplateRef, ViewContainerRef } from '@angular/core';
-import { RoleService } from 'src/core/services/role/role.service';
+import {
+  Directive,
+  Input,
+  TemplateRef,
+  ViewContainerRef,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
+import { AuthService } from 'src/core/services/auth/auth.service';
 
 @Directive({
   selector: '[appRole]',
-  standalone:true
+  standalone: true,
 })
 export class RoleDirective {
-  constructor(
-    private templateRef: TemplateRef<any>,
-    private viewContainer: ViewContainerRef,
-    private roleService: RoleService
-  ) {}
+  private readonly templateRef = inject(TemplateRef<unknown>);
+  private readonly viewContainer = inject(ViewContainerRef);
+  private readonly authService = inject(AuthService);
+
+  private readonly allowedRolesSignal = signal<string[]>([]);
+  private hasView = false;
+
+  constructor() {
+    effect(() => {
+      const currentRole = this.authService.userRole();
+      const allowed = this.allowedRolesSignal();
+      const hasPermission = currentRole !== null && allowed.includes(currentRole);
+
+      if (hasPermission && !this.hasView) {
+        this.viewContainer.createEmbeddedView(this.templateRef);
+        this.hasView = true;
+      } else if (!hasPermission && this.hasView) {
+        this.viewContainer.clear();
+        this.hasView = false;
+      }
+    });
+  }
 
   @Input() set appRole(allowedRoles: string[]) {
-    const hasPermission = allowedRoles.some(role =>
-      this.roleService.hasRole(role)
-    );
-
-    if (hasPermission) {
-      this.viewContainer.createEmbeddedView(this.templateRef);
-    } else {
-      this.viewContainer.clear();
-    }
+    this.allowedRolesSignal.set(allowedRoles ?? []);
   }
 }

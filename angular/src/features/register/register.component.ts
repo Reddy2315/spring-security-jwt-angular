@@ -1,54 +1,69 @@
-import { JsonPipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
-import { ReactiveFormsModule, FormGroup, FormBuilder, Validators } from '@angular/forms';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, DestroyRef, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
-import { Router } from '@angular/router';
-import { takeUntil } from 'rxjs';
+import { Router, RouterLink } from '@angular/router';
 import { AuthService } from 'src/core/services/auth/auth.service';
-import { DestroyService } from 'src/core/services/destroy/destroy.service';
 
 @Component({
-    selector: 'app-register',
-    templateUrl: './register.component.html',
-    styleUrls: ['./register.component.css'],
-    standalone: true,
-    imports: [ReactiveFormsModule, MatFormFieldModule,MatSelectModule, MatInputModule, MatButtonModule,JsonPipe]
+  selector: 'app-register',
+  templateUrl: './register.component.html',
+  styleUrls: ['./register.component.css'],
+  standalone: true,
+  imports: [
+    ReactiveFormsModule,
+    MatFormFieldModule,
+    MatInputModule,
+    MatButtonModule,
+    RouterLink,
+  ],
 })
-export class RegisterComponent implements OnInit {
+export class RegisterComponent {
+  private readonly authService = inject(AuthService);
+  private readonly router = inject(Router);
+  private readonly fb = inject(FormBuilder);
+  private readonly destroyRef = inject(DestroyRef);
 
-    validateForm!: FormGroup;
-    private  authService = inject(AuthService);
-    private router = inject(Router);
-    private destroyService = inject(DestroyService);
-    private fb = inject(FormBuilder);
-    ngOnInit() {
-        this.validateForm = this.fb.group({
-            username: [null, [Validators.required]],
-            password: [null, [Validators.required]],
-            role: [null,[Validators.required]]
-        });
-    }
+  errorMessage = '';
+  isSubmitting = false;
 
-    reset() {
-        console.log("reset");
-        this.validateForm.reset();
-    }
+  // Public registration always creates a USER account on the server.
+  readonly validateForm = this.fb.nonNullable.group({
+    username: ['', [Validators.required, Validators.minLength(3), Validators.maxLength(100)]],
+    password: ['', [Validators.required, Validators.minLength(8), Validators.maxLength(128)]],
+  });
 
-    register(){
-        this.authService.register(this.validateForm.value).pipe(takeUntil(this.destroyService.onDestroy$)).subscribe(
-            {
-                next:(response) =>{
-                    console.log(response);
-                    this.reset();
-                },
-                error(err) {
-                    console.log(err);
-                    console.log("Registration failed");
-                }
-            }
-        );
+  register(): void {
+    if (this.validateForm.invalid || this.isSubmitting) {
+      return;
     }
+    this.errorMessage = '';
+    this.isSubmitting = true;
+
+    this.authService
+      .register(this.validateForm.getRawValue())
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.isSubmitting = false;
+          this.validateForm.reset();
+          this.router.navigate(['/']);
+        },
+        error: (err: HttpErrorResponse) => {
+          this.isSubmitting = false;
+          this.errorMessage =
+            err.error?.message ||
+            (Array.isArray(err.error?.errors) ? err.error.errors.join(', ') : '') ||
+            'Registration failed';
+        },
+      });
+  }
+
+  reset(): void {
+    this.validateForm.reset();
+    this.errorMessage = '';
+  }
 }

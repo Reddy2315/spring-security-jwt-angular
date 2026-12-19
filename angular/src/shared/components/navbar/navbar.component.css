@@ -1,7 +1,26 @@
-.flex{
-    display: flex;
+.flex {
+  display: flex;
+  align-items: center;
 }
 
-.justify-content-between{
-    justify-content: space-between;
+.justify-content-between {
+  justify-content: space-between;
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.user-badge {
+  font-size: 13px;
+  opacity: 0.9;
+  padding: 0 8px;
+}
+
+@media (max-width: 600px) {
+  .user-badge {
+    display: none;
+  }
 }

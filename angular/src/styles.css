@@ -1,12 +1,72 @@
-/* You can add global styles to this file, and also import other style files */
-
-html, body { height: 100%; }
-body { margin: 0; font-family: Roboto, "Helvetica Neue", sans-serif; }
-
-.mt{
-    margin-top: 20px;
+html,
+body {
+  height: 100%;
 }
 
-.text-center{
-    text-align: center;
+body {
+  margin: 0;
+  font-family: Roboto, "Helvetica Neue", sans-serif;
+  background-color: #f5f7fa;
+  color: #1f2937;
+}
+
+.mt {
+  margin-top: 24px;
+}
+
+.text-center {
+  text-align: center;
+}
+
+.container {
+  width: 100%;
+  max-width: 1140px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 16px;
+  padding-right: 16px;
+  box-sizing: border-box;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.col-6 {
+  width: 100%;
+  max-width: 480px;
+}
+
+.col-md-6 {
+  width: 100%;
+  max-width: 520px;
+}
+
+.w-100,
+.full-width {
+  width: 100%;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+  background: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  margin-top: 16px;
+}
+
+.table {
+  width: 100%;
+}
+
+.error-message {
+  color: #b71c1c;
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid #ef9a9a;
+  border-radius: 4px;
+  background-color: #ffebee;
+  font-weight: 500;
 }
