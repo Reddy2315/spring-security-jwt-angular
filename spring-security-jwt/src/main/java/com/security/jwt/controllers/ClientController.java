@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/client")
-@PreAuthorize("hasRole('CLIENT')")
 public class ClientController {
 
     @GetMapping

@@ -1,0 +1,49 @@
+<div class="container page-shell">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">My Profile</h1>
+      <p class="page-subtitle">View your authenticated account information from the server.</p>
+    </div>
+    <a mat-stroked-button [routerLink]="backLink">
+      <mat-icon aria-hidden="true">arrow_back</mat-icon>
+      Back to Dashboard
+    </a>
+  </div>
+
+  @if (loading) {
+    <mat-progress-bar mode="indeterminate" aria-label="Loading profile"></mat-progress-bar>
+  }
+
+  @if (errorMessage) {
+    <div class="error-message" role="alert">
+      {{ errorMessage }}
+      <button mat-button type="button" (click)="loadProfile()">Retry</button>
+    </div>
+  }
+
+  @if (profile) {
+    <mat-card class="profile-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar aria-hidden="true">account_circle</mat-icon>
+        <mat-card-title>{{ profile.username }}</mat-card-title>
+        <mat-card-subtitle>Authenticated Principal</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <dl class="profile-details">
+          <div class="detail-row">
+            <dt>User ID</dt>
+            <dd>#{{ profile.id }}</dd>
+          </div>
+          <div class="detail-row">
+            <dt>Username</dt>
+            <dd>{{ profile.username }}</dd>
+          </div>
+          <div class="detail-row">
+            <dt>Role</dt>
+            <dd><span [class]="roleBadgeClass(profile.role)">{{ profile.role }}</span></dd>
+          </div>
+        </dl>
+      </mat-card-content>
+    </mat-card>
+  }
+</div>

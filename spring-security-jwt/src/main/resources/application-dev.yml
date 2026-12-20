@@ -1,0 +1,20 @@
+spring:
+  jpa:
+    hibernate:
+      # Auto-creates/updates schema on an empty local dev DB without dropping existing data on restart.
+      ddl-auto: update
+    generate-ddl: true
+    show-sql: false
+
+application:
+  security:
+    jwt:
+      cookie:
+        access-name: access_token
+        access-path: ${AUTH_ACCESS_COOKIE_PATH:/api/v1}
+        name: refresh_token
+        path: ${AUTH_COOKIE_PATH:/api/v1/auth}
+        secure: ${AUTH_COOKIE_SECURE:false}
+        same-site: ${AUTH_COOKIE_SAME_SITE:Lax}
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}

@@ -1,0 +1,173 @@
+<div class="container page-shell">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">User Management</h1>
+      <p class="page-subtitle">View all registered accounts, filter by role, create users, and manage roles.</p>
+    </div>
+    <button mat-raised-button color="primary" type="button" (click)="toggleCreateForm()">
+      <mat-icon aria-hidden="true">{{ showCreateForm ? 'close' : 'person_add' }}</mat-icon>
+      {{ showCreateForm ? 'Cancel' : 'Create User' }}
+    </button>
+  </div>
+
+  @if (showCreateForm) {
+    <mat-card class="create-card">
+      <mat-card-title>Create New User</mat-card-title>
+      <form [formGroup]="createForm" (ngSubmit)="createUser()" class="create-form">
+        <mat-form-field appearance="outline">
+          <mat-label>Username</mat-label>
+          <input matInput formControlName="username" autocomplete="off" />
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Password</mat-label>
+          <input matInput type="password" formControlName="password" autocomplete="new-password" />
+        </mat-form-field>
+
+        <mat-form-field appearance="outline">
+          <mat-label>Role</mat-label>
+          <mat-select formControlName="role">
+            @for (role of roles; track role) {
+              <mat-option [value]="role">{{ role }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+
+        <button
+          mat-raised-button
+          color="primary"
+          type="submit"
+          [disabled]="createForm.invalid || creating"
+        >
+          {{ creating ? 'Creating...' : 'Save User' }}
+        </button>
+      </form>
+    </mat-card>
+  }
+
+  @if (errorMessage) {
+    <div class="error-message" role="alert">{{ errorMessage }}</div>
+  }
+
+  @if (successMessage) {
+    <div class="success-message" role="status">{{ successMessage }}</div>
+  }
+
+  <mat-card class="filters-card">
+    <div class="filters-row">
+      <mat-form-field appearance="outline" class="search-field">
+        <mat-label>Search by username</mat-label>
+        <input
+          matInput
+          [(ngModel)]="searchTerm"
+          (keyup.enter)="onSearch()"
+          placeholder="Enter username"
+        />
+      </mat-form-field>
+
+      <mat-form-field appearance="outline" class="role-field">
+        <mat-label>Filter by role</mat-label>
+        <mat-select
+          [value]="selectedRole"
+          (selectionChange)="onRoleFilterChange($event.value)"
+          aria-label="Filter by role"
+        >
+          <mat-option value="">All Roles</mat-option>
+          @for (role of roles; track role) {
+            <mat-option [value]="role">{{ role }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+
+      <button mat-raised-button color="primary" type="button" (click)="onSearch()">
+        <mat-icon aria-hidden="true">search</mat-icon>
+        Search
+      </button>
+
+      <button mat-stroked-button type="button" (click)="clearFilters()">
+        Reset
+      </button>
+    </div>
+  </mat-card>
+
+  <div class="table-wrapper">
+    @if (loading) {
+      <mat-progress-bar mode="indeterminate" aria-label="Loading users"></mat-progress-bar>
+    }
+
+    <table mat-table [dataSource]="users" class="table">
+      <ng-container matColumnDef="id">
+        <th mat-header-cell *matHeaderCellDef>User ID</th>
+        <td mat-cell *matCellDef="let user">#{{ user.id }}</td>
+      </ng-container>
+
+      <ng-container matColumnDef="username">
+        <th mat-header-cell *matHeaderCellDef>Username</th>
+        <td mat-cell *matCellDef="let user">
+          <span class="username-cell">{{ user.username }}</span>
+          @if (isSelf(user)) {
+            <span class="self-tag">You</span>
+          }
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="role">
+        <th mat-header-cell *matHeaderCellDef>Role</th>
+        <td mat-cell *matCellDef="let user">
+          <span [class]="roleBadgeClass(user.role)">{{ user.role }}</span>
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="actions">
+        <th mat-header-cell *matHeaderCellDef>Actions</th>
+        <td mat-cell *matCellDef="let user" class="actions-cell">
+          <mat-form-field appearance="outline" class="inline-role-select" subscriptSizing="dynamic">
+            <mat-select
+              [value]="user.role"
+              [disabled]="isSelf(user) || busyUserId === user.id"
+              (selectionChange)="changeRole(user, $event.value)"
+              [attr.aria-label]="'Change role for ' + user.username"
+            >
+              @for (role of roles; track role) {
+                <mat-option [value]="role">{{ role }}</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+
+          <button
+            mat-icon-button
+            color="warn"
+            type="button"
+            [disabled]="isSelf(user) || busyUserId === user.id"
+            (click)="deleteUser(user)"
+            [attr.aria-label]="'Delete ' + user.username"
+          >
+            <mat-icon aria-hidden="true">delete</mat-icon>
+          </button>
+        </td>
+      </ng-container>
+
+      <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+      <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+
+      <tr class="mat-row" *matNoDataRow>
+        <td class="mat-cell empty-cell" colspan="4">
+          @if (loading) {
+            Loading users...
+          } @else {
+            No users found matching your current filter.
+          }
+        </td>
+      </tr>
+    </table>
+
+    <mat-paginator
+      [length]="totalElements"
+      [pageIndex]="page"
+      [pageSize]="size"
+      [pageSizeOptions]="[5, 10, 25, 50]"
+      (page)="onPageChange($event)"
+      showFirstLastButtons
+    ></mat-paginator>
+  </div>
+</div>

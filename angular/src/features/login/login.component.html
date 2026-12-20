@@ -1,41 +1,46 @@
-<div class="bootstrap-wrapper">
-  <div class="container mt">
-    <div class="row">
-      <div class="col-md-6 offset-md-3">
-        <h1 class="text-center">LOGIN</h1>
-        <form [formGroup]="validateForm">
-          <mat-form-field class="full-width" appearance="outline">
-            <mat-label>Username</mat-label>
-            <input type="text" matInput formControlName="username" />
-          </mat-form-field>
-          <mat-form-field class="full-width">
-            <mat-label>Pasword</mat-label>
-            <input type="password" matInput formControlName="password" />
-          </mat-form-field>
+<div class="container mt">
+  <div class="row">
+    <div class="col-md-6">
+      <h1 class="text-center">LOGIN</h1>
+      <form [formGroup]="validateForm" (ngSubmit)="login()">
+        <mat-form-field class="full-width" appearance="outline">
+          <mat-label>Username</mat-label>
+          <input type="text" matInput formControlName="username" autocomplete="username" />
+        </mat-form-field>
 
-          <div class="container text-center">
-            <button
-              mat-raised-button
-              color="accent"
-              [disabled]="validateForm.invalid"
-              (click)="login()"
-            >
-              LOGIN
-            </button>
-            <button
-              mat-raised-button
-              color="warn"
-              (click)="reset()"
-              style="margin-left: 10px"
-            >
-              RESET
-            </button>
-          </div>
-        </form>
-        <br />
-        <div *ngIf="errorMessage" class="error-message">{{ errorMessage }}</div>
-        {{ validateForm.value | json }}
-      </div>
+        <mat-form-field class="full-width" appearance="outline">
+          <mat-label>Password</mat-label>
+          <input type="password" matInput formControlName="password" autocomplete="current-password" />
+        </mat-form-field>
+
+        @if (errorMessage) {
+          <div class="error-message" role="alert">{{ errorMessage }}</div>
+        }
+
+        <div class="text-center">
+          <button
+            mat-raised-button
+            color="accent"
+            type="submit"
+            [disabled]="validateForm.invalid || isSubmitting"
+          >
+            {{ isSubmitting ? 'SIGNING IN...' : 'LOGIN' }}
+          </button>
+          <button
+            mat-raised-button
+            color="warn"
+            type="button"
+            (click)="reset()"
+            style="margin-left: 10px"
+          >
+            RESET
+          </button>
+        </div>
+      </form>
+
+      <p class="text-center mt">
+        Don't have an account? <a routerLink="/signup">Register here</a>
+      </p>
     </div>
   </div>
 </div>

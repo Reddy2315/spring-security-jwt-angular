@@ -1,92 +1,71 @@
 package com.security.jwt.config;
 
-import java.security.Key;
-import java.util.Date;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.Function;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.stereotype.Service;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.io.Decoders;
-import io.jsonwebtoken.security.Keys;
+import com.security.jwt.models.auth.User;
+
+import lombok.RequiredArgsConstructor;
 
 @Service
+@RequiredArgsConstructor
 public class JwtService {
 
-    @Value("${application.security.jwt.secret-key.value}")
-    private String secretKey;
+    private final JwtEncoder jwtEncoder;
+    private final JwtDecoder jwtDecoder;
+    private final JwtProperties jwtProperties;
 
-    @Value("${application.security.jwt.secret-key.expiration}")
-    private long jwtExpiration;
+    public IssuedAccessToken issueAccessToken(User user) {
+        Instant issuedAt = Instant.now();
+        Instant expiresAt = issuedAt.plusMillis(jwtProperties.getSecretKey().getExpiration());
+        String jti = UUID.randomUUID().toString();
 
-    @Value("${application.security.jwt.refresh-token.expiration}")
-    private long refreshExpiration;
+        List<String> authorities = user.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .toList();
 
-    public String extractUsername(String token) {
-        return extractClaim(token, Claims::getSubject);
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(jwtProperties.getIssuer())
+                .audience(List.of(jwtProperties.getAudience()))
+                .subject(user.getUsername())
+                .id(jti)
+                .issuedAt(issuedAt)
+                .notBefore(issuedAt)
+                .expiresAt(expiresAt)
+                .claim("role", user.getRole().name())
+                .claim("authorities", authorities)
+                .claim("token_type", "ACCESS")
+                .build();
+
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256)
+                .type("JWT")
+                .build();
+
+        String tokenValue = jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        long expiresInSeconds = Math.max(1L, jwtProperties.getSecretKey().getExpiration() / 1000L);
+        return new IssuedAccessToken(tokenValue, jti, issuedAt, expiresAt, expiresInSeconds);
     }
 
-    public String generateToken(UserDetails userDetails) {
-        return generateToken(new HashMap<>(), userDetails);
+    public Jwt decode(String tokenValue) {
+        return jwtDecoder.decode(tokenValue);
     }
 
-    public String generateToken(
-            Map<String, Object> extractClaims,
-            UserDetails userDetail) {
-        return buildToken(extractClaims, userDetail, jwtExpiration);
+    public record IssuedAccessToken(
+            String tokenValue,
+            String jti,
+            Instant issuedAt,
+            Instant expiresAt,
+            long expiresInSeconds) {
     }
-
-    public String generateRefreshToken(
-            UserDetails userDetail) {
-        return buildToken(new HashMap<>(), userDetail, refreshExpiration);
-    }
-
-    private String buildToken(Map<String, Object> extractClaims,
-            UserDetails userDetail, long expiration) {
-        return Jwts.builder()
-                .setClaims(extractClaims)
-                .setSubject(userDetail.getUsername())
-                .setIssuedAt(new Date(System.currentTimeMillis()))
-                .setExpiration(new Date(System.currentTimeMillis() + expiration))
-                .signWith(getSignInKey(), SignatureAlgorithm.HS256)
-                .compact();
-    }
-
-    public boolean isTokenValid(String token, UserDetails userDetails) {
-        final String username = extractUsername(token);
-        return (username.equals(userDetails.getUsername())) && !isTokenExpired(token);
-    }
-
-    // NOTE: normalement private
-    public boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(new Date());
-    }
-
-    private Date extractExpiration(String token) {
-        return extractClaim(token, Claims::getExpiration);
-    }
-
-    public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
-        final Claims claims = extractAllClaims(token);
-        return claimsResolver.apply(claims);
-    }
-
-    private Claims extractAllClaims(String token) {
-        return Jwts.parser()
-                .setSigningKey(getSignInKey())
-                .build().parseClaimsJws(token)
-                .getBody();
-    }
-
-    private Key getSignInKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
-        return Keys.hmacShaKeyFor(keyBytes);
-    }
-
 }

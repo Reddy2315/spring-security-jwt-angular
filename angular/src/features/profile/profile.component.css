@@ -1,0 +1,36 @@
+.profile-card {
+  max-width: 560px;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  margin-top: 16px;
+}
+
+.profile-details {
+  margin: 20px 0 0;
+  display: grid;
+  gap: 14px;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.detail-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.detail-row dt {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.detail-row dd {
+  margin: 0;
+  font-weight: 500;
+  color: #111827;
+}

@@ -1,0 +1,61 @@
+<div class="container page-shell">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Admin Dashboard</h1>
+      <p class="page-subtitle">Real-time account counts from the secured administration API.</p>
+    </div>
+    <a mat-raised-button color="primary" routerLink="/admin/users">
+      <mat-icon aria-hidden="true">group</mat-icon>
+      Manage Users
+    </a>
+  </div>
+
+  @if (loading) {
+    <mat-progress-bar mode="indeterminate" aria-label="Loading summary metrics"></mat-progress-bar>
+  }
+
+  @if (errorMessage) {
+    <div class="error-message" role="alert">
+      {{ errorMessage }}
+      <button mat-button type="button" (click)="loadSummary()">Retry</button>
+    </div>
+  }
+
+  @if (summary) {
+    <div class="stats-grid">
+      <mat-card class="stat-card stat-total">
+        <div class="stat-label">Total Registered Users</div>
+        <div class="stat-value" data-testid="total-users">{{ summary.totalUsers }}</div>
+        <mat-icon class="stat-icon" aria-hidden="true">groups</mat-icon>
+      </mat-card>
+
+      <mat-card class="stat-card stat-user">
+        <div class="stat-label">Standard Users (USER)</div>
+        <div class="stat-value" data-testid="user-count">{{ roleCount('USER') }}</div>
+        <mat-icon class="stat-icon" aria-hidden="true">person</mat-icon>
+      </mat-card>
+
+      <mat-card class="stat-card stat-admin">
+        <div class="stat-label">Administrators (ADMIN)</div>
+        <div class="stat-value" data-testid="admin-count">{{ roleCount('ADMIN') }}</div>
+        <mat-icon class="stat-icon" aria-hidden="true">admin_panel_settings</mat-icon>
+      </mat-card>
+
+      <mat-card class="stat-card stat-client">
+        <div class="stat-label">Client Accounts (CLIENT)</div>
+        <div class="stat-value" data-testid="client-count">{{ roleCount('CLIENT') }}</div>
+        <mat-icon class="stat-icon" aria-hidden="true">work</mat-icon>
+      </mat-card>
+    </div>
+  }
+
+  <mat-card class="cta-card">
+    <div class="cta-content">
+      <div>
+        <h2>User Directory & Role Management</h2>
+        <p>Search accounts, filter by role, paginate all registered users, create new accounts, and manage permissions.</p>
+      </div>
+      <a mat-stroked-button color="primary" routerLink="/admin/users">Open User Management</a>
+    </div>
+  </mat-card>
+</div>

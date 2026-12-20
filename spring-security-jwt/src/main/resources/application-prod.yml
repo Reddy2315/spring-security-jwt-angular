@@ -1,0 +1,28 @@
+spring:
+  jpa:
+    hibernate:
+      # Production must never auto-modify schema; initialize empty prod DB using documented DDL.
+      ddl-auto: validate
+    generate-ddl: false
+    show-sql: false
+
+application:
+  security:
+    jwt:
+      cookie:
+        access-name: access_token
+        access-path: ${AUTH_ACCESS_COOKIE_PATH:/api/v1}
+        name: refresh_token
+        path: ${AUTH_COOKIE_PATH:/api/v1/auth}
+        secure: ${AUTH_COOKIE_SECURE:true}
+        same-site: ${AUTH_COOKIE_SAME_SITE:Strict}
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS}
+
+server:
+  forward-headers-strategy: native
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-stacktrace: never
+    include-exception: false

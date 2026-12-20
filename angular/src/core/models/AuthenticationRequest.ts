@@ -1,4 +1,4 @@
-export class AuthenticationRequest{
-    username!:String;
-    password!:String;
+export interface AuthenticationRequest {
+  username: string;
+  password: string;
 }
