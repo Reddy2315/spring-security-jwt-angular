@@ -10,29 +10,28 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/client")
-@PreAuthorize("hasAnyRole('CLIENT', 'ADMIN')")
 public class ClientController {
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('CLIENT', 'ADMIN') and hasAuthority('client:read')")
+    @PreAuthorize("hasAuthority('client:read')")
     public String get() {
         return "GET:: CLIENT CONTROLLER";
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('CLIENT', 'ADMIN') and hasAuthority('client:create')")
+    @PreAuthorize("hasAuthority('client:create')")
     public String post() {
         return "POST:: CLIENT CONTROLLER";
     }
 
     @PutMapping
-    @PreAuthorize("hasAnyRole('CLIENT', 'ADMIN') and hasAuthority('client:update')")
+    @PreAuthorize("hasAuthority('client:update')")
     public String put() {
         return "PUT:: CLIENT CONTROLLER";
     }
 
     @DeleteMapping
-    @PreAuthorize("hasAnyRole('CLIENT', 'ADMIN') and hasAuthority('client:delete')")
+    @PreAuthorize("hasAuthority('client:delete')")
     public String delete() {
         return "DELETE:: CLIENT CONTROLLER";
     }

@@ -27,32 +27,31 @@ import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping("/admin")
-@PreAuthorize("hasRole('ADMIN')")
 @RequiredArgsConstructor
 public class AdminController {
 
     private final UserService userService;
 
     @GetMapping
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:read')")
+    @PreAuthorize("hasAuthority('admin:read')")
     public String get() {
         return "GET:: admin controller";
     }
 
     @PostMapping
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:create')")
+    @PreAuthorize("hasAuthority('admin:create')")
     public String post() {
         return "POST:: ADMIN CONTROLLER";
     }
 
     @GetMapping("/dashboard/summary")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:read')")
+    @PreAuthorize("hasAuthority('admin:read')")
     public ResponseEntity<AdminDashboardSummaryResponse> getDashboardSummary() {
         return ResponseEntity.ok(userService.getDashboardSummary());
     }
 
     @GetMapping("/users")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:read')")
+    @PreAuthorize("hasAuthority('admin:read')")
     public ResponseEntity<PagedResponse<UserResponse>> getUsers(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Role role,
@@ -62,19 +61,19 @@ public class AdminController {
     }
 
     @GetMapping("/users/{id}")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:read')")
+    @PreAuthorize("hasAuthority('admin:read')")
     public ResponseEntity<UserResponse> getUserById(@PathVariable Integer id) {
         return ResponseEntity.ok(userService.getUserById(id));
     }
 
     @PostMapping("/users")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:create')")
+    @PreAuthorize("hasAuthority('admin:create')")
     public ResponseEntity<UserResponse> createUser(@Valid @RequestBody AdminCreateUserRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(userService.createUser(request));
     }
 
     @PutMapping("/users/{id}/role")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:update')")
+    @PreAuthorize("hasAuthority('admin:update')")
     public ResponseEntity<UserResponse> updateUserRole(
             @PathVariable Integer id,
             @Valid @RequestBody AdminUpdateRoleRequest request,
@@ -83,20 +82,20 @@ public class AdminController {
     }
 
     @DeleteMapping("/users/{id}")
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:delete')")
+    @PreAuthorize("hasAuthority('admin:delete')")
     public ResponseEntity<Void> deleteUser(@PathVariable Integer id, Authentication authentication) {
         userService.deleteUser(id, authentication.getName());
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:update')")
+    @PreAuthorize("hasAuthority('admin:update')")
     public String put() {
         return "PUT:: ADMIN CONTROLLER";
     }
 
     @DeleteMapping
-    @PreAuthorize("hasRole('ADMIN') and hasAuthority('admin:delete')")
+    @PreAuthorize("hasAuthority('admin:delete')")
     public String delete() {
         return "DELETE:: ADMIN CONTROLLER";
     }

@@ -576,6 +576,84 @@ class SecurityIntegrationTest {
         assertThat(tokenRepository.count()).isEqualTo(1);
     }
 
+    @Test
+    void enforcesFineGrainedMethodPermissionsAndUrlRoleBoundaries() throws Exception {
+        CsrfPair csrf = fetchCsrf();
+
+        // ROLE_ADMIN without admin:read -> denied on admin read endpoints even though URL role passes
+        String adminWithoutRead = signCustomJwtWithAuthorities("admin_noread", List.of("ROLE_ADMIN", "admin:create"));
+        mockMvc.perform(get("/admin").cookie(new Cookie("access_token", adminWithoutRead)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users").cookie(new Cookie("access_token", adminWithoutRead)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/dashboard/summary").cookie(new Cookie("access_token", adminWithoutRead)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/users").cookie(new Cookie("access_token", adminWithoutRead)))
+                .andExpect(status().isForbidden());
+
+        // ROLE_ADMIN without admin:create -> denied on admin create endpoints
+        String adminWithoutCreate = signCustomJwtWithAuthorities("admin_nocreate", List.of("ROLE_ADMIN", "admin:read"));
+        mockMvc.perform(post("/admin/users")
+                        .cookie(new Cookie("access_token", adminWithoutCreate), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"blocked\",\"password\":\"StrongPass123!\",\"role\":\"USER\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin")
+                        .cookie(new Cookie("access_token", adminWithoutCreate), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isForbidden());
+
+        // ROLE_CLIENT without client:read -> denied on GET /client even though URL role passes
+        String clientWithoutRead = signCustomJwtWithAuthorities("client_noread", List.of("ROLE_CLIENT", "client:create"));
+        mockMvc.perform(get("/client").cookie(new Cookie("access_token", clientWithoutRead)))
+                .andExpect(status().isForbidden());
+
+        // ROLE_USER WITH admin:read authority (no ROLE_ADMIN) -> still blocked by URL-level hasRole("ADMIN")
+        String userWithForgedAdminPerm = signCustomJwtWithAuthorities("user_perm", List.of("ROLE_USER", "admin:read", "admin:create"));
+        mockMvc.perform(get("/admin/users").cookie(new Cookie("access_token", userWithForgedAdminPerm)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/users").cookie(new Cookie("access_token", userWithForgedAdminPerm)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/users")
+                        .cookie(new Cookie("access_token", userWithForgedAdminPerm), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"forged\",\"password\":\"StrongPass123!\",\"role\":\"USER\"}"))
+                .andExpect(status().isForbidden());
+
+        // Newly registered USER cannot access /admin/**, /users/**, or /client/**
+        MvcResult reg = mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"fresh_user\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        Cookie freshUserCookie = reg.getResponse().getCookie("access_token");
+        mockMvc.perform(get("/admin").cookie(freshUserCookie)).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users").cookie(freshUserCookie)).andExpect(status().isForbidden());
+        mockMvc.perform(get("/users").cookie(freshUserCookie)).andExpect(status().isForbidden());
+        mockMvc.perform(get("/client").cookie(freshUserCookie)).andExpect(status().isForbidden());
+    }
+
+    private String signCustomJwtWithAuthorities(String subject, List<String> authorities) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(jwtProperties.getIssuer())
+                .audience(List.of(jwtProperties.getAudience()))
+                .subject(subject)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(now)
+                .notBefore(now)
+                .expiresAt(now.plus(5, ChronoUnit.MINUTES))
+                .claim("token_type", "ACCESS")
+                .claim("authorities", authorities)
+                .build();
+        JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();
+        return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+    }
+
     private User seedUser(String username, String rawPassword, Role role) {
         return userRepository.save(User.builder()
                 .username(username)
