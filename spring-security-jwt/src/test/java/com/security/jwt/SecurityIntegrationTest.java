@@ -637,6 +637,104 @@ class SecurityIntegrationTest {
         mockMvc.perform(get("/client").cookie(freshUserCookie)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void expiredOrMalformedAccessCookieDoesNotBlockPublicAuthEndpoints() throws Exception {
+        User user = seedUser("edgeuser", "StrongPass123!", Role.USER);
+        Instant now = Instant.now();
+        String expiredJwt = signCustomJwt(
+                user.getUsername(),
+                jwtProperties.getIssuer(),
+                jwtProperties.getAudience(),
+                now.minus(10, ChronoUnit.MINUTES),
+                now.minus(5, ChronoUnit.MINUTES),
+                "ACCESS");
+        Cookie expiredAccessCookie = new Cookie("access_token", expiredJwt);
+        Cookie malformedAccessCookie = new Cookie("access_token", "not.a.valid.jwt");
+
+        CsrfPair csrf = fetchCsrf();
+
+        // Expired access cookie + valid login succeeds and rotates both cookies.
+        MvcResult loginWithExpired = mockMvc.perform(post("/auth/login")
+                        .cookie(expiredAccessCookie, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"edgeuser\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("edgeuser"))
+                .andExpect(jsonPath("$.access_token").doesNotExist())
+                .andExpect(jsonPath("$.refresh_token").doesNotExist())
+                .andReturn();
+        Cookie validRefresh1 = loginWithExpired.getResponse().getCookie("refresh_token");
+        assertThat(validRefresh1).isNotNull();
+
+        // Malformed access cookie + valid login succeeds.
+        MvcResult loginWithMalformed = mockMvc.perform(post("/auth/login")
+                        .cookie(malformedAccessCookie, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"edgeuser\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("edgeuser"))
+                .andReturn();
+        Cookie validRefresh2 = loginWithMalformed.getResponse().getCookie("refresh_token");
+        assertThat(validRefresh2).isNotNull();
+
+        // Expired access cookie + valid refresh cookie succeeds and rotates cookies.
+        MvcResult refreshWithExpired = mockMvc.perform(post("/auth/refresh-token")
+                        .cookie(expiredAccessCookie, validRefresh2, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("edgeuser"))
+                .andReturn();
+        Cookie rotatedRefresh1 = refreshWithExpired.getResponse().getCookie("refresh_token");
+        assertThat(rotatedRefresh1).isNotNull();
+
+        // Malformed access cookie + valid refresh cookie succeeds and rotates cookies.
+        MvcResult refreshWithMalformed = mockMvc.perform(post("/auth/refresh-token")
+                        .cookie(malformedAccessCookie, rotatedRefresh1, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("edgeuser"))
+                .andReturn();
+        Cookie rotatedRefresh2 = refreshWithMalformed.getResponse().getCookie("refresh_token");
+        assertThat(rotatedRefresh2).isNotNull();
+
+        // Expired/malformed access cookie + GET /auth/csrf succeeds.
+        mockMvc.perform(get("/auth/csrf").cookie(expiredAccessCookie))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/auth/csrf").cookie(malformedAccessCookie))
+                .andExpect(status().isNoContent());
+
+        // Expired access cookie + logout succeeds, revokes refresh family, and clears both cookies.
+        MvcResult logoutWithExpired = mockMvc.perform(post("/auth/logout")
+                        .cookie(expiredAccessCookie, rotatedRefresh2, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isNoContent())
+                .andReturn();
+        assertThat(logoutWithExpired.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .anySatisfy(c -> assertThat(c).contains("access_token=").contains("Max-Age=0"))
+                .anySatisfy(c -> assertThat(c).contains("refresh_token=").contains("Max-Age=0"));
+
+        // Revoked refresh cookie can no longer be used after logout.
+        mockMvc.perform(post("/auth/refresh-token")
+                        .cookie(expiredAccessCookie, rotatedRefresh2, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isUnauthorized());
+
+        // Sanity: malformed access cookie + logout also returns 204 cleanly.
+        mockMvc.perform(post("/auth/logout")
+                        .cookie(malformedAccessCookie, csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isNoContent());
+
+        // Sanity: valid access cookie from login is ignored when sent only in Authorization: Bearer header.
+        Cookie freshAccess = loginWithMalformed.getResponse().getCookie("access_token");
+        assertThat(freshAccess).isNotNull();
+        mockMvc.perform(get("/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + freshAccess.getValue()))
+                .andExpect(status().isUnauthorized());
+    }
+
     private String signCustomJwtWithAuthorities(String subject, List<String> authorities) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()

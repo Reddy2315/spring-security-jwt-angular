@@ -1,5 +1,7 @@
 # Modernization Audit: Spring Security JWT + Angular
 
+> **Historical Baseline Document:** This audit captures the **pre-modernization** state of the repository before the upgrade to Java 25, Spring Boot 4.2.1, Angular 21.2, and `HttpOnly`-cookie authentication. Some initial migration targets below (such as Flyway, 15-minute access tokens, JSON access tokens, and per-request DB `jti` checks) were intentionally superseded during implementation. For the current architecture, see [README.md](README.md), [SPRING_SECURITY_JWT_COOKIE_ARCHITECTURE.md](SPRING_SECURITY_JWT_COOKIE_ARCHITECTURE.md), and [MODERNIZATION_REPORT.md](MODERNIZATION_REPORT.md).
+
 Audit date: 2026-12-19  
 Repository: `https://github.com/Reddy2315/spring-security-jwt-angular`  
 Branch: `modernization/phase-1-platform-upgrade`

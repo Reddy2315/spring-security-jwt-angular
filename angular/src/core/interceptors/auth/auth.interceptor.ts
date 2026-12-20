@@ -6,6 +6,7 @@ import {
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, switchMap, throwError } from 'rxjs';
+import { SKIP_AUTH_REFRESH } from 'src/core/http/auth-http-context';
 import { AuthService } from 'src/core/services/auth/auth.service';
 
 const PUBLIC_AUTH_PATHS = [
@@ -72,7 +73,8 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         error instanceof HttpErrorResponse &&
         error.status === 401 &&
         isApiRequest(req.url, apiUrl) &&
-        !isPublicAuthRequest(req.url)
+        !isPublicAuthRequest(req.url) &&
+        !req.context.get(SKIP_AUTH_REFRESH)
       ) {
         return authService.refreshAccessToken().pipe(
           switchMap((refreshed) => {
@@ -81,7 +83,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               router.navigate(['/login']);
               return throwError(() => error);
             }
-            const retryReq = cloneWithSecurityHeaders(req, apiUrl);
+            const retryReq = cloneWithSecurityHeaders(req, apiUrl).clone({
+              context: req.context.set(SKIP_AUTH_REFRESH, true),
+            });
             return next(retryReq).pipe(
               catchError((retryError: unknown) => {
                 if (

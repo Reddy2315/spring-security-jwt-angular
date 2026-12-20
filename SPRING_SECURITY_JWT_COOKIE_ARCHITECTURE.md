@@ -2,8 +2,8 @@
 
 > **Project:** Spring Boot REST API + Angular SPA  
 > **Branch:** `modernization/phase-1-platform-upgrade`  
-> **Architecture:** Stateless JWT access authentication in an HttpOnly cookie, opaque rotating refresh token, and CSRF protection.  
-> **Status:** Documentation of the implementation reported in the modernization work. Re-run the project tests and review the current source before treating every implementation detail below as verified against a later commit.
+> **Architecture:** Stateless JWT access authentication in an HttpOnly cookie, opaque rotating refresh token, CSRF protection, and Web Locks cross-tab refresh coordination.  
+> **Status:** Reconciled against the current source code and tests on `modernization/phase-1-platform-upgrade`. Re-run the test suites after any security-sensitive change.
 
 ## 1. What we built
 
@@ -20,8 +20,8 @@ The access-token validation path is stateless: Spring Security validates the JWT
 | Concern | Decision | Reason |
 |---|---|---|
 | Access authentication | Signed JWT in `access_token` HttpOnly cookie | JavaScript cannot read the access token through `document.cookie`; the browser sends it automatically. |
-| Access-token lifetime | 5 minutes | Limits the time window of a copied access token. |
-| Refresh authentication | Opaque random token in `refresh_token` HttpOnly cookie | Refresh credentials are not JWTs and are not exposed to Angular code. |
+| Access-token lifetime | 5 minutes (`300s`) + 30-second clock-skew tolerance | Limits replay window; `JwtTimestampValidator(Duration.ofSeconds(30))` tolerates up to 30s clock skew. |
+| Refresh credential generation | 48 random bytes (`SecureRandom`), URL-safe Base64 without padding | High-entropy opaque token not exposed to Angular JavaScript. |
 | Refresh persistence | Store only a SHA-256 hash, not the raw refresh token | A database read does not reveal a directly reusable refresh credential. |
 | Refresh lifecycle | Rotate on use; track token family; detect reuse | Limits refresh-token replay and supports family revocation. |
 | Access validation | Spring Security Resource Server + Nimbus JWT decoder | Validates signature and claims locally, without a database lookup per request. |
@@ -39,31 +39,31 @@ The access-token validation path is stateless: Spring Security validates the JWT
 ```mermaid
 flowchart LR
     U[User] --> B[Browser]
-    subgraph Client[Angular SPA]
-        UI[Components and routes]
-        AS[Auth service]
-        HTTP[HTTP interceptor]
+    subgraph Client["Angular SPA"]
+        UI["Components and routes"]
+        AS["Auth service (Signals + Web Locks)"]
+        HTTP["HTTP interceptor"]
         UI --> AS
         UI --> HTTP
         AS --> HTTP
     end
     B --- Client
-    HTTP -->|HTTPS or local HTTP; withCredentials| API[Spring Boot REST API]
+    HTTP -->|"HTTPS or local HTTP, withCredentials"| API["Spring Boot REST API"]
 
-    subgraph Security[Spring Security filter chain]
-        CSRF[CSRF validation]
-        RES[Cookie-only Bearer token resolver]
-        JWT[JWT decoder and claim validators]
-        AUTHZ[Role and authority authorization]
+    subgraph Security["Spring Security filter chain"]
+        CSRF["CSRF validation"]
+        RES["Cookie-only Bearer token resolver"]
+        JWT["JWT decoder and claim validators"]
+        AUTHZ["Role and authority authorization"]
         CSRF --> RES --> JWT --> AUTHZ
     end
     API --> Security
-    AUTHZ --> SVC[Authentication and business services]
+    AUTHZ --> SVC["Authentication and business services"]
     SVC --> DB[(PostgreSQL)]
-    SVC --> COOKIES[Set-Cookie response headers]
+    SVC --> COOKIES["Set-Cookie response headers"]
     COOKIES --> B
 
-    DB --- RT[(Refresh-token records only)]
+    DB --- RT[("Refresh-token records only")]
 ```
 
 ### Component responsibilities
@@ -122,20 +122,20 @@ sequenceDiagram
 
     User->>Angular: Open login page
     Angular->>API: GET /api/v1/auth/csrf
-    API-->>Browser: Set XSRF-TOKEN cookie; 204 response
+    API-->>Browser: 204 No Content, Set-Cookie XSRF-TOKEN
     User->>Angular: Submit username and password
-    Angular->>API: POST /api/v1/auth/login\ncredentials + X-XSRF-TOKEN
+    Angular->>API: POST /api/v1/auth/login (credentials + X-XSRF-TOKEN)
     API->>Sec: Run CSRF and security filters
     Sec->>Auth: Permit public login after CSRF validation
     Auth->>Auth: Authenticate supplied credentials
     Auth->>Auth: Create signed 5-minute access JWT
-    Auth->>Auth: Generate opaque refresh token
-    Auth->>DB: Persist SHA-256(refresh token) and family/lifecycle data
+    Auth->>Auth: Generate opaque refresh token (48 bytes)
+    Auth->>DB: Persist SHA-256(refresh token) and family metadata
     DB-->>Auth: Refresh-token record saved
     Auth-->>API: Authentication result and cookie instructions
-    API-->>Browser: Set access_token and refresh_token cookies\nJSON contains metadata only; Cache-Control: no-store
+    API-->>Browser: 200 OK, Set-Cookie access_token & refresh_token (metadata JSON, Cache-Control no-store)
     Browser-->>Angular: Login response
-    Angular->>Angular: Update user/authentication metadata
+    Angular->>Angular: Update user/authentication metadata signals
 ```
 
 ### What happens internally
@@ -179,10 +179,10 @@ sequenceDiagram
     participant DB as PostgreSQL
 
     User->>Angular: Open protected page
-    Angular->>Browser: Send GET /api/v1/auth/me\nwithCredentials=true
-    Browser->>API: GET /api/v1/auth/me\nCookie: access_token=...
+    Angular->>Browser: GET /api/v1/auth/me (withCredentials=true)
+    Browser->>API: GET /api/v1/auth/me (Cookie access_token=...)
     API->>CSRF: Evaluate request
-    CSRF-->>API: GET is safe; no CSRF header required
+    CSRF-->>API: GET is safe, no CSRF header required
     API->>Resolver: Resolve bearer credential
     Resolver->>Resolver: Read access_token cookie only
     Resolver-->>JWT: Supply JWT for authentication
@@ -242,11 +242,11 @@ sequenceDiagram
     participant Controller
 
     Angular->>API: GET /api/v1/auth/csrf
-    API-->>Browser: Set-Cookie: XSRF-TOKEN=...
+    API-->>Browser: Set-Cookie XSRF-TOKEN=...
     Note over Browser: Cookie is readable by same-origin Angular code
 
     Angular->>Browser: Read XSRF-TOKEN cookie
-    Angular->>API: POST /api/v1/admin/users\nCookie: access_token + XSRF-TOKEN\nX-XSRF-TOKEN: same CSRF value
+    Angular->>API: POST /api/v1/admin/users (Cookies access_token & XSRF-TOKEN, Header X-XSRF-TOKEN)
     API->>API: Compare/validate CSRF token
     alt CSRF token missing or invalid
         API-->>Angular: 403 Forbidden
@@ -287,21 +287,30 @@ sequenceDiagram
 
     Angular->>API: GET protected endpoint
     API-->>Angular: 401 Unauthorized (access JWT expired)
-    Angular->>Browser: Start one refresh attempt
-    Browser->>API: POST /api/v1/auth/refresh\nCookie: refresh_token=...\nX-XSRF-TOKEN: ...
-    API->>Sec: Validate CSRF
-    Sec-->>Auth: Allow refresh endpoint
-    Auth->>Auth: Hash presented refresh token
-    Auth->>DB: Find and lock matching refresh record
-    DB-->>Auth: Token status, expiry, family metadata
-    Auth->>Auth: Verify token is active and valid
-    Auth->>Auth: Generate replacement refresh token
-    Auth->>Auth: Create new 5-minute access JWT
-    Auth->>DB: Revoke/replace old record; save new token hash
-    DB-->>Auth: Rotation committed
-    Auth-->>API: New cookie values
-    API-->>Browser: Set-Cookie: new access_token and refresh_token
-    Browser-->>Angular: Refresh succeeded
+    Angular->>Browser: Acquire exclusive Web Lock (spring-security-jwt:auth-refresh)
+    Browser->>API: GET /api/v1/auth/me (SKIP_AUTH_REFRESH=true)
+    alt Access cookie already refreshed by another tab
+        API-->>Browser: 200 OK (user metadata)
+        Browser-->>Angular: Update session metadata, release lock
+    else Access cookie still expired (401)
+        API-->>Browser: 401 Unauthorized
+        Browser->>API: GET /api/v1/auth/csrf
+        API-->>Browser: 204 No Content + XSRF-TOKEN cookie
+        Browser->>API: POST /api/v1/auth/refresh-token (Cookie refresh_token, Header X-XSRF-TOKEN)
+        API->>Sec: Validate CSRF
+        Sec-->>Auth: Allow refresh endpoint
+        Auth->>Auth: Hash presented refresh token (SHA-256)
+        Auth->>DB: Find and lock matching refresh record (FOR UPDATE)
+        DB-->>Auth: Token status, expiry, family metadata
+        Auth->>Auth: Verify token is active and valid
+        Auth->>Auth: Generate replacement refresh token
+        Auth->>Auth: Create new 5-minute access JWT
+        Auth->>DB: Revoke/replace old record and save new token hash
+        DB-->>Auth: Rotation committed
+        Auth-->>API: New cookie values
+        API-->>Browser: 200 OK, Set-Cookie new access_token and refresh_token
+        Browser-->>Angular: Update metadata, release lock after cookies apply
+    end
     Angular->>API: Retry original request once
     API-->>Angular: Original API response
 ```
@@ -312,7 +321,7 @@ A refresh token is intended to be used once. When a refresh token is successfull
 
 If an already-used refresh token is presented again, the backend treats this as possible replay/reuse and revokes the associated token family. This is a security feature, but it has an operational consequence: two browser tabs refreshing at nearly the same time can race. A second request may look like reuse after the first request has already rotated the token.
 
-The frontend should therefore serialize refresh attempts across tabs (for example, using a shared single-flight mechanism or `BroadcastChannel`) rather than weakening replay detection. This cross-tab coordination should be treated as a hardening item unless it is already present in the current code.
+The frontend serializes refresh attempts **within a tab** (`refreshInFlight$`) and **across browser tabs** using the Web Locks API (`navigator.locks.request('spring-security-jwt:auth-refresh', { mode: 'exclusive' }, ...)`). Inside the lock, Angular probes `GET /api/v1/auth/me` (with `SKIP_AUTH_REFRESH: true` to avoid recursion). If another tab already refreshed the shared cookies while this tab waited, `/auth/me` returns `200` and the waiting tab adopts the session metadata without rotating the refresh token again. Only a `401` from `/auth/me` triggers `GET /api/v1/auth/csrf` and `POST /api/v1/auth/refresh-token`, and the lock remains held until the refresh response finishes so the browser applies `Set-Cookie` headers before the next tab enters. Network errors, timeouts, and `5xx` errors from `/auth/me` never trigger token rotation or clear session state. If `navigator.locks` is unavailable, Angular fails safely with `CrossTabRefreshLockUnavailableError` instead of silently permitting concurrent refreshes.
 
 ### Why store a hash of the refresh token?
 
@@ -335,14 +344,14 @@ sequenceDiagram
     participant DB as PostgreSQL
 
     User->>Angular: Click Logout
-    Angular->>API: POST /api/v1/auth/logout\nrefresh/access cookies + X-XSRF-TOKEN
+    Angular->>API: POST /api/v1/auth/logout (cookies + X-XSRF-TOKEN)
     API->>API: Validate CSRF and request security rules
     API->>Auth: Execute logout
     Auth->>DB: Revoke refresh-token family
     DB-->>Auth: Revocation committed
     Auth->>Auth: Clear access_token and refresh_token cookies
     Auth-->>API: Logout completed
-    API-->>Browser: Clear-cookie headers; 204 No Content
+    API-->>Browser: 204 No Content, clear-cookie headers (Max-Age=0)
     Browser-->>Angular: Logout response
     Angular->>Angular: Clear local user/authentication metadata
 ```
@@ -355,7 +364,7 @@ Revoking a refresh-token family prevents future refreshes. It does **not** insta
 
 Consequences:
 
-- After logout, a copied access JWT can remain valid until its short expiry (nominally up to five minutes).
+- After logout, a copied access JWT can remain valid until its expiry (**5 minutes plus up to 30 seconds of configured clock-skew tolerance** in `JwtTimestampValidator`).
 - After account deletion or role demotion, an already issued access JWT can remain usable until it expires.
 - The next refresh/login uses the updated account state and cannot continue from a revoked refresh family.
 
@@ -440,7 +449,7 @@ The access JWT should not be sent as `Authorization: Bearer ...` in this applica
 | JavaScript reading access token | `HttpOnly` prevents normal JavaScript access through `document.cookie`. | It does not hide the cookie from DevTools or the browser owner. |
 | XSS | Reduces the ability to directly read and exfiltrate the access/refresh cookie values. | XSS can still issue authenticated requests from the trusted origin, alter page content, and potentially perform actions as the user. Use output encoding, CSP, dependency hygiene, and other XSS controls. |
 | CSRF | Requires a valid CSRF cookie/header pair for state-changing cookie-authenticated requests. | CSRF protection does not stop XSS. |
-| Access-token replay | Short five-minute access lifetime limits the replay window. | A copied, still-valid access JWT can be replayed until expiry. |
+| Access-token replay | Short 5-minute access lifetime (+ 30s clock-skew tolerance) limits the replay window. | A copied, still-valid access JWT can be replayed until expiry + skew window. |
 | Refresh-token theft/replay | Opaque random refresh token, hash-at-rest, rotation, and reuse detection reduce risk. | A stolen current refresh cookie can still be used by an attacker until detected/revoked/expired. |
 | Role escalation | Backend authorization checks roles/authorities. | Hiding admin links in Angular alone provides no security. |
 | Immediate access-token revocation | Refresh-family revocation prevents future refreshes. | No per-request access-token revocation lookup exists; issued JWTs survive until expiry. |
@@ -459,18 +468,20 @@ Use this table as a starting point when walking someone through the repository. 
 | File / area | Responsibility |
 |---|---|
 | `SecurityConfiguration.java` | Configures stateless Spring Security, authorization rules, cookie-only Bearer token resolution, CORS-related behavior, and the explicit CSRF matcher behavior. |
-| `JwtConfig.java` | Configures JWT encoder/decoder and validation. The access path no longer depends on an access-token repository/revocation lookup. |
-| `JwtProperties.java` | Holds JWT expiry and cookie-related configuration, including the five-minute access-token default. |
-| `AccessTokenCookieService.java` | Creates and clears the access-token cookie with the configured name, path, lifetime, and flags. |
+| `JwtConfig.java` | Configures Nimbus `JwtEncoder` / stateless `JwtDecoder` with HS256, `typ`, `iss`, `aud`, `exp`/`nbf` (30s skew), and `token_type=ACCESS` validation. Zero database lookup. |
+| `JwtProperties.java` | Holds JWT expiry (5-min access / 7-day refresh) and cookie configuration. |
+| `AccessTokenCookieService.java` | Creates, extracts, and clears the `access_token` HttpOnly cookie (`Path=/api/v1`). |
+| `RefreshCookieService.java` | Creates, extracts, and clears the `refresh_token` HttpOnly cookie (`Path=/api/v1/auth`). |
+| `TokenHashService.java` | Generates 48-byte `SecureRandom` opaque tokens and computes SHA-256 hex digests. |
 | `ProductionCookieSecurityValidator.java` | Rejects unsafe production cookie configuration, including production with `Secure=false`. |
 | `AuthenticationService.java` | Authenticates credentials, creates access/refresh credentials, persists refresh-token hash/lifecycle information, and sets cookies. |
 | `AuthenticationResponse.java` | Defines the safe JSON response metadata; it does not expose raw token strings. |
 | `AuthController.java` | Exposes login/refresh/logout/CSRF-related HTTP endpoints and applies no-store response behavior where configured. |
 | `LogoutService.java` | Revokes the refresh-token family and clears the relevant HttpOnly authentication cookies. |
 | `TokenRepository.java` | Supports refresh-token persistence/lifecycle operations. Access-token `jti` activity lookup methods were removed from the stateless access path. |
-| Angular authentication service | Maintains user/authentication metadata and invokes login, refresh, logout, and current-user APIs without keeping an access JWT. |
-| Angular HTTP interceptor | Sends credentials, adds the CSRF header, and performs controlled refresh/retry behavior. |
-| Angular route guards / role-aware navbar | Improve navigation and visibility based on the current user's role; backend rules remain authoritative. |
+| `AuthService` (`angular/src/core/services/auth/auth.service.ts`) | Maintains metadata-only signals, coordinates cross-tab refresh with Web Locks (`spring-security-jwt:auth-refresh`) + `/auth/me` probe, and invokes auth endpoints without holding tokens. |
+| `authInterceptor` (`angular/src/core/interceptors/auth/auth.interceptor.ts`) | Sets `withCredentials: true`, attaches `X-XSRF-TOKEN` on mutating requests, respects `SKIP_AUTH_REFRESH`, and performs one refresh + retry on eligible `401` responses. |
+| `authGuard`, `noAuthGuard`, `adminGuard` | Functional guards awaiting `initializeSession()` for UX navigation; backend rules remain authoritative. |
 | `application-dev.yml`, `application-prod.yml`, `application-test.yml` and environment example | Separate local, production, and test settings for cookie security and database behavior. |
 
 ---
@@ -512,12 +523,22 @@ These are the important security behaviors to preserve during future changes. A 
 - Backend rules reject unauthorized direct API calls even when a client manually constructs the request.
 - Self-demotion and self-deletion safeguards behave as intended.
 
-### Important edge cases to verify before release
+### Edge cases verified
 
-1. An expired or malformed access cookie should not accidentally prevent a valid login, refresh, logout, or CSRF bootstrap flow. Public authentication endpoints must behave correctly even when the browser automatically attaches an old access cookie.
-2. Two tabs refreshing simultaneously must not cause a normal race to be misinterpreted as malicious reuse. Preserve server-side reuse detection and coordinate refresh attempts in the frontend.
-3. Review the configured JWT clock-skew allowance. A non-zero allowance can mean a token is accepted slightly beyond its `exp` timestamp.
-4. Confirm production schema initialization is documented and executed. Flyway was removed by decision; the production schema must exist before `ddl-auto: validate` can start successfully.
+1. Expired or malformed `access_token` cookies do not block `/auth/login`, `/auth/register`, `/auth/refresh-token`, `/auth/logout`, or `/auth/csrf` because `SecurityConfiguration.resolveAccessTokenFromCookie()` returns `null` for public auth endpoints.
+2. Two independent tabs hitting `401` simultaneously serialize through the Web Locks API (`spring-security-jwt:auth-refresh`): only one refresh request executes and the second tab probes `/auth/me` to reuse the new access cookie without triggering reuse detection.
+3. The backend still rejects direct competing refresh requests (`PostgresIntegrationTest.concurrentRefreshTokenRotationAllowsOnlyOneWinnerAndRevokesFamily`).
+4. `JwtTimestampValidator` is configured with a **30-second clock-skew tolerance**, so the effective access-token lifetime is 5 minutes plus up to 30 seconds of skew.
+5. Production schema initialization DDL is documented in [spring-security-jwt/Readme.md](spring-security-jwt/Readme.md#production-database-initialization) and must be executed before starting with `ddl-auto: validate` (no Flyway).
+
+### Credential rotation runbook
+
+Earlier repository history contained database credentials and the original JWT signing key. Treat those values as compromised even after removal from current source files. Follow the step-by-step rotation runbook in [spring-security-jwt/Readme.md](spring-security-jwt/Readme.md#credential-rotation-runbook) to:
+
+1. Rotate `JWT_SECRET` using `openssl rand -base64 48` (≥ 32 decoded bytes; 48 recommended) and restart the backend — previously issued access JWTs immediately fail signature validation.
+2. Rotate `DB_PASSWORD` via PostgreSQL administration (`\password <app_db_user>`), update secret stores, and restart the backend.
+3. Revoke active refresh sessions in PostgreSQL (`UPDATE token SET expired = TRUE, revoked = TRUE, revoked_at = NOW() WHERE token_category = 'REFRESH' AND (expired = FALSE OR revoked = FALSE);`) so users must re-authenticate under the new environment.
+4. Keep `spring-security-jwt-angular.env` untracked and never print, paste, or commit secret values. Rewriting Git history is a separate coordinated operation.
 
 ---
 
@@ -527,8 +548,8 @@ These are the important security behaviors to preserve during future changes. A 
 
 - Access JWTs are not persisted as active access-token rows and are not checked against PostgreSQL for every API call.
 - Refresh-token hashes and related family/lifecycle data are persisted so refresh rotation, invalidation, and reuse detection can work.
-- The reported implementation uses PostgreSQL for integration testing.
-- Flyway migrations were removed by project decision. This means a fresh production database needs its schema initialized through the project's documented/manual DDL process before the application starts with schema validation. `ddl-auto: validate` checks schema compatibility; it does not create the schema.
+- `PostgresIntegrationTest` and `PostgresFreshSchemaTest` run against real PostgreSQL (PostgreSQL 17 in CI). `PostgresFreshSchemaTest` uses an isolated temporary database because Hibernate 7's `PostgreSQLDialect` queries `information_schema.sequences` unqualified across schemas.
+- Flyway migrations were removed by project decision. A fresh production database needs its schema initialized through the DDL in [spring-security-jwt/Readme.md](spring-security-jwt/Readme.md#production-database-initialization) before starting with `ddl-auto: validate`.
 
 ### Secrets
 
@@ -542,17 +563,14 @@ The reported production cookie settings assume the SPA and API are served from t
 
 ---
 
-## 15. Reported verification snapshot
+## 15. Verification checklist
 
-The implementation report supplied during the modernization work recorded these results:
+Always re-run these commands after any security-sensitive change:
 
-- Backend: **22 tests passed** against PostgreSQL 18.1, with zero skipped in that run.
-- Angular: **55 tests passed**.
-- Production Angular build: completed successfully; reported bundle size was approximately **654.71 kB** with no build warnings.
-- Production cookie validation: startup failed when the production configuration attempted `Secure=false`, and succeeded with secure cookies enabled.
-- API behavior manually exercised: cookie-authenticated `/auth/me`, rejection of Bearer-header authentication, missing-CSRF rejection, refresh rotation/reuse rejection, and logout behavior.
-
-These are a **reported snapshot**, not a substitute for running the tests against the current commit. Re-run backend tests, Angular tests, and the production build after any security-sensitive change.
+- Backend (H2 + unit tests): `.\mvnw.cmd clean verify` (or `./mvnw -B clean verify`)
+- Backend (with PostgreSQL integration & fresh-schema tests): set `POSTGRES_TEST_JDBC_URL`, `POSTGRES_TEST_USERNAME`, `POSTGRES_TEST_PASSWORD` and run `clean verify`
+- Frontend: `npm ci`, `npm test -- --watch=false --browsers=ChromeHeadless`, `npm run build`
+- See [MODERNIZATION_REPORT.md](MODERNIZATION_REPORT.md) for the latest recorded test run summary.
 
 ---
 

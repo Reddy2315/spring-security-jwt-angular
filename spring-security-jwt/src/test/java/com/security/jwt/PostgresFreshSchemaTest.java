@@ -30,88 +30,105 @@ class PostgresFreshSchemaTest {
 
     @Test
     void hibernateCreatesFreshSchemaPreservesDataAcrossRestartAndPassesValidation() throws Exception {
-        String schema = "fresh_jpa_" + UUID.randomUUID().toString().replace("-", "");
+        // Use an isolated temporary database rather than a second schema in the shared test DB:
+        // Hibernate 7's PostgreSQLDialect queries information_schema.sequences across all schemas
+        // and matches sequence names unqualified, so existing public.app_user_seq / public.token_seq
+        // from PostgresIntegrationTest would otherwise hide missing sequences in a sibling schema.
+        String freshDb = "fresh_jpa_" + UUID.randomUUID().toString().replace("-", "");
+        String schema = "public";
         String jdbcUrl = System.getenv("POSTGRES_TEST_JDBC_URL");
+        String freshJdbcUrl = replaceDatabaseName(jdbcUrl, freshDb);
         String username = System.getenv("POSTGRES_TEST_USERNAME");
         String password = System.getenv("POSTGRES_TEST_PASSWORD");
 
         String bcryptHash = passwordEncoder.encode("FreshPass123!");
 
-        try (Connection conn = DriverManager.getConnection(jdbcUrl, username, password)) {
-            exec(conn, "CREATE SCHEMA " + schema);
+        try (Connection adminConn = DriverManager.getConnection(jdbcUrl, username, password)) {
+            exec(adminConn, "CREATE DATABASE " + freshDb);
             try {
-                exec(conn, "SET search_path TO " + schema);
+                try (Connection conn = DriverManager.getConnection(freshJdbcUrl, username, password)) {
+                    // First boot with ddl-auto=update (dev strategy): creates tables, sequences, constraints, indexes.
+                    runHibernate(conn, schema, "update");
 
-                // First boot with ddl-auto=update (dev strategy): creates tables, sequences, constraints, indexes.
-                runHibernate(conn, schema, "update");
+                    // Confirm tables and sequences exist
+                    assertThat(querySet(conn,
+                            "SELECT table_name FROM information_schema.tables WHERE table_schema = '" + schema + "'"))
+                            .contains("app_user", "token");
+                    assertThat(querySet(conn,
+                            "SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = '" + schema + "'"))
+                            .contains("app_user_seq", "token_seq");
 
-                // Confirm tables and sequences exist
-                assertThat(querySet(conn,
-                        "SELECT table_name FROM information_schema.tables WHERE table_schema = '" + schema + "'"))
-                        .contains("app_user", "token");
-                assertThat(querySet(conn,
-                        "SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = '" + schema + "'"))
-                        .contains("app_user_seq", "token_seq");
+                    // Confirm unique constraint and all performance indexes exist
+                    assertThat(querySet(conn,
+                            "SELECT indexname FROM pg_indexes WHERE schemaname = '" + schema + "'"))
+                            .contains(
+                                    "uk_app_user_username",
+                                    "idx_token_hash",
+                                    "idx_token_jti",
+                                    "idx_token_family_id",
+                                    "idx_token_user_id",
+                                    "idx_token_expires_at");
 
-                // Confirm unique constraint and all performance indexes exist
-                assertThat(querySet(conn,
-                        "SELECT indexname FROM pg_indexes WHERE schemaname = '" + schema + "'"))
-                        .contains(
-                                "uk_app_user_username",
-                                "idx_token_hash",
-                                "idx_token_jti",
-                                "idx_token_family_id",
-                                "idx_token_user_id",
-                                "idx_token_expires_at");
-
-                // Verify IDs generated cleanly from sequences and BCrypt hash stored verbatim
-                long userId = queryLong(conn, "SELECT nextval('app_user_seq')");
-                long tokenId = queryLong(conn, "SELECT nextval('token_seq')");
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO app_user (id, username, password, role) VALUES (?, ?, ?, ?)")) {
-                    ps.setInt(1, (int) userId);
-                    ps.setString(2, "fresh_alice");
-                    ps.setString(3, bcryptHash);
-                    ps.setString(4, "USER");
-                    ps.executeUpdate();
-                }
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO token (id, token_category, token_hash, expired, revoked, token_type, app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
-                    ps.setLong(1, tokenId);
-                    ps.setString(2, "REFRESH");
-                    ps.setString(3, "b".repeat(64));
-                    ps.setBoolean(4, false);
-                    ps.setBoolean(5, false);
-                    ps.setString(6, "BEARER");
-                    ps.setInt(7, (int) userId);
-                    ps.executeUpdate();
-                }
-
-                // Duplicate username rejected by unique constraint
-                assertThatThrownBy(() -> {
+                    // Verify IDs generated cleanly from sequences and BCrypt hash stored verbatim
+                    long userId = queryLong(conn, "SELECT nextval('app_user_seq')");
+                    long tokenId = queryLong(conn, "SELECT nextval('token_seq')");
                     try (PreparedStatement ps = conn.prepareStatement(
                             "INSERT INTO app_user (id, username, password, role) VALUES (?, ?, ?, ?)")) {
-                        ps.setInt(1, (int) queryLong(conn, "SELECT nextval('app_user_seq')"));
+                        ps.setInt(1, (int) userId);
                         ps.setString(2, "fresh_alice");
                         ps.setString(3, bcryptHash);
                         ps.setString(4, "USER");
                         ps.executeUpdate();
                     }
-                }).isInstanceOf(SQLException.class);
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "INSERT INTO token (id, token_category, token_hash, expired, revoked, token_type, app_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                        ps.setLong(1, tokenId);
+                        ps.setString(2, "REFRESH");
+                        ps.setString(3, "b".repeat(64));
+                        ps.setBoolean(4, false);
+                        ps.setBoolean(5, false);
+                        ps.setString(6, "BEARER");
+                        ps.setInt(7, (int) userId);
+                        ps.executeUpdate();
+                    }
 
-                // Simulated restart with ddl-auto=update must preserve existing rows
-                runHibernate(conn, schema, "update");
-                assertThat(queryLong(conn, "SELECT count(*) FROM app_user WHERE username = 'fresh_alice'"))
-                        .isEqualTo(1L);
-                assertThat(queryLong(conn, "SELECT count(*) FROM token WHERE id = " + tokenId))
-                        .isEqualTo(1L);
+                    // Duplicate username rejected by unique constraint
+                    assertThatThrownBy(() -> {
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT INTO app_user (id, username, password, role) VALUES (?, ?, ?, ?)")) {
+                            ps.setInt(1, (int) queryLong(conn, "SELECT nextval('app_user_seq')"));
+                            ps.setString(2, "fresh_alice");
+                            ps.setString(3, bcryptHash);
+                            ps.setString(4, "USER");
+                            ps.executeUpdate();
+                        }
+                    }).isInstanceOf(SQLException.class);
 
-                // Production validation mode (ddl-auto=validate) must pass cleanly against the created schema
-                runHibernate(conn, schema, "validate");
+                    // Simulated restart with ddl-auto=update must preserve existing rows
+                    runHibernate(conn, schema, "update");
+                    assertThat(queryLong(conn, "SELECT count(*) FROM app_user WHERE username = 'fresh_alice'"))
+                            .isEqualTo(1L);
+                    assertThat(queryLong(conn, "SELECT count(*) FROM token WHERE id = " + tokenId))
+                            .isEqualTo(1L);
+
+                    // Production validation mode (ddl-auto=validate) must pass cleanly against the created schema
+                    runHibernate(conn, schema, "validate");
+                }
             } finally {
-                exec(conn, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+                exec(adminConn, "DROP DATABASE IF EXISTS " + freshDb + " WITH (FORCE)");
             }
         }
+    }
+
+    private String replaceDatabaseName(String jdbcUrl, String newDatabase) {
+        int queryIdx = jdbcUrl.indexOf('?');
+        String base = queryIdx >= 0 ? jdbcUrl.substring(0, queryIdx) : jdbcUrl;
+        String query = queryIdx >= 0 ? jdbcUrl.substring(queryIdx) : "";
+        int lastSlash = base.lastIndexOf('/');
+        assertThat(lastSlash)
+                .as("JDBC URL must contain a database path segment")
+                .isGreaterThan("jdbc:postgresql://".length() - 1);
+        return base.substring(0, lastSlash + 1) + newDatabase + query;
     }
 
     private void runHibernate(Connection conn, String schema, String ddlAuto) {
