@@ -50,7 +50,7 @@ export class RegisterComponent {
         next: () => {
           this.isSubmitting = false;
           this.validateForm.reset();
-          this.router.navigate(['/']);
+          this.router.navigate(['/dashboard']);
         },
         error: (err: HttpErrorResponse) => {
           this.isSubmitting = false;

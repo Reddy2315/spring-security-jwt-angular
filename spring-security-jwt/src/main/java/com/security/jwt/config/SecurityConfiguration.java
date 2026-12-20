@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.config.Customizer;
+import org.springframework.security.config.ObjectPostProcessor;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -28,8 +29,8 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.logout.LogoutHandler;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
-import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -53,6 +54,7 @@ public class SecurityConfiguration {
 
     private final AuthenticationProvider authenticationProvider;
     private final LogoutHandler logoutHandler;
+    private final AccessTokenCookieService accessTokenCookieService;
     private final JwtProperties jwtProperties;
 
     @Value("${application.security.cors.allowed-origins:http://localhost:4200}")
@@ -69,10 +71,19 @@ public class SecurityConfiguration {
 
         http
                 .cors(Customizer.withDefaults())
+                // Cookie-authenticated SPA: enforce CSRF on EVERY unsafe request (POST/PUT/PATCH/DELETE).
+                // ObjectPostProcessor overrides OAuth2ResourceServerConfigurer's default BearerTokenRequestMatcher
+                // CSRF exemption, which would otherwise exempt cookie-resolved access_token JWTs!
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfTokenRepository)
                         .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler())
-                        .ignoringRequestMatchers(csrfExemptMatcher()))
+                        .withObjectPostProcessor(new ObjectPostProcessor<CsrfFilter>() {
+                            @Override
+                            public <O extends CsrfFilter> O postProcess(O csrfFilter) {
+                                csrfFilter.setRequireCsrfProtectionMatcher(CsrfFilter.DEFAULT_CSRF_MATCHER);
+                                return csrfFilter;
+                            }
+                        }))
                 .headers(headers -> headers
                         .contentTypeOptions(Customizer.withDefaults())
                         .frameOptions(frame -> frame.deny())
@@ -81,12 +92,15 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/users/**").hasRole("ADMIN")
+                        .requestMatchers("/client/**").hasAnyRole("CLIENT", "ADMIN")
                         .anyRequest().authenticated())
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authenticationProvider(authenticationProvider)
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .bearerTokenResolver(this::resolveBearerToken)
+                        .bearerTokenResolver(this::resolveAccessTokenFromCookie)
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
                         .authenticationEntryPoint((request, response, authException) -> {
                             response.setStatus(HttpStatus.UNAUTHORIZED.value());
@@ -107,6 +121,8 @@ public class SecurityConfiguration {
                         .addLogoutHandler(logoutHandler)
                         .logoutSuccessHandler((request, response, authentication) -> {
                             SecurityContextHolder.clearContext();
+                            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+                            response.setHeader(HttpHeaders.PRAGMA, "no-cache");
                             response.setStatus(HttpStatus.NO_CONTENT.value());
                         }));
 
@@ -114,29 +130,12 @@ public class SecurityConfiguration {
     }
 
     /**
-     * Cookie-authenticated endpoints (/auth/refresh-token and /auth/logout) ALWAYS require CSRF.
-     * Unauthenticated credential endpoints (/auth/login, /auth/register) and non-cookie Bearer API
-     * requests are exempted so stateless API clients continue to work seamlessly.
+     * Extracts the stateless access JWT strictly from the configured HttpOnly access_token cookie.
+     * Authorization: Bearer headers and refresh_token cookies are intentionally ignored.
+     * Public auth endpoints skip cookie resolution so an expired access cookie never blocks
+     * login, registration, CSRF initialization, refresh, or logout.
      */
-    private RequestMatcher csrfExemptMatcher() {
-        return request -> {
-            String path = resolveApplicationPath(request);
-            if ("/auth/login".equals(path) || "/auth/register".equals(path)) {
-                return true;
-            }
-            if ("/auth/refresh-token".equals(path) || "/auth/logout".equals(path)) {
-                return false;
-            }
-            String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-            return authHeader != null && authHeader.startsWith("Bearer ");
-        };
-    }
-
-    /**
-     * Ignore Bearer tokens on public credential/refresh endpoints so an expired access token
-     * does not block login, registration, CSRF fetch, or token refresh.
-     */
-    private String resolveBearerToken(HttpServletRequest request) {
+    private String resolveAccessTokenFromCookie(HttpServletRequest request) {
         String path = resolveApplicationPath(request);
         if ("/auth/login".equals(path)
                 || "/auth/register".equals(path)
@@ -145,11 +144,7 @@ public class SecurityConfiguration {
                 || "/auth/csrf".equals(path)) {
             return null;
         }
-        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            return authHeader.substring(7);
-        }
-        return null;
+        return accessTokenCookieService.extractAccessToken(request).orElse(null);
     }
 
     private String resolveApplicationPath(HttpServletRequest request) {
@@ -190,7 +185,6 @@ public class SecurityConfiguration {
         config.setAllowCredentials(true);
         config.setAllowedOrigins(origins);
         config.setAllowedHeaders(List.of(
-                HttpHeaders.AUTHORIZATION,
                 HttpHeaders.CONTENT_TYPE,
                 HttpHeaders.ACCEPT,
                 "X-XSRF-TOKEN"));

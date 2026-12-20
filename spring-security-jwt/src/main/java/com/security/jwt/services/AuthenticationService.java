@@ -9,6 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.security.jwt.config.AccessTokenCookieService;
 import com.security.jwt.config.JwtProperties;
 import com.security.jwt.config.JwtService;
 import com.security.jwt.config.RefreshCookieService;
@@ -42,6 +43,7 @@ public class AuthenticationService {
     private final JwtService jwtService;
     private final JwtProperties jwtProperties;
     private final TokenHashService tokenHashService;
+    private final AccessTokenCookieService accessTokenCookieService;
     private final RefreshCookieService refreshCookieService;
     private final AuthenticationManager authenticationManager;
     private final PasswordEncoder passwordEncoder;
@@ -79,7 +81,7 @@ public class AuthenticationService {
         User user = userRepository.findByUsername(normalizedUsername)
                 .orElseThrow(() -> new InvalidTokenException("Invalid credentials"));
 
-        // Rotate session cleanly by issuing a fresh token family
+        // Rotate session cleanly by revoking previous refresh tokens and issuing a fresh family.
         tokenRepository.revokeAllUserTokens(user.getId(), Instant.now());
 
         String familyId = UUID.randomUUID().toString();
@@ -90,7 +92,7 @@ public class AuthenticationService {
     public AuthenticationResponse refreshToken(HttpServletRequest request, HttpServletResponse response) {
         String rawRefreshToken = refreshCookieService.extractRefreshToken(request)
                 .orElseThrow(() -> {
-                    refreshCookieService.clearRefreshCookie(response);
+                    clearAuthCookies(response);
                     return new InvalidTokenException("Refresh token is missing");
                 });
 
@@ -98,7 +100,7 @@ public class AuthenticationService {
         Token storedToken = tokenRepository
                 .findForUpdateByTokenHashAndCategory(tokenHash, TokenCategory.REFRESH)
                 .orElseThrow(() -> {
-                    refreshCookieService.clearRefreshCookie(response);
+                    clearAuthCookies(response);
                     return new InvalidTokenException("Invalid refresh token");
                 });
 
@@ -110,7 +112,7 @@ public class AuthenticationService {
                 log.warn("Refresh token reuse detected for family {}; revoking family", storedToken.getFamilyId());
                 tokenRepository.revokeTokenFamily(storedToken.getFamilyId(), now);
             }
-            refreshCookieService.clearRefreshCookie(response);
+            clearAuthCookies(response);
             throw new InvalidTokenException("Refresh token reuse detected; session revoked");
         }
 
@@ -120,30 +122,31 @@ public class AuthenticationService {
             storedToken.setRevoked(true);
             storedToken.setRevokedAt(now);
             tokenRepository.save(storedToken);
-            refreshCookieService.clearRefreshCookie(response);
+            clearAuthCookies(response);
             throw new InvalidTokenException("Refresh token expired");
         }
 
         User user = userRepository.findById(storedToken.getUser().getId())
                 .orElseThrow(() -> {
-                    refreshCookieService.clearRefreshCookie(response);
+                    clearAuthCookies(response);
                     return new InvalidTokenException("User no longer exists");
                 });
+
         String familyId = storedToken.getFamilyId() != null
                 ? storedToken.getFamilyId()
                 : UUID.randomUUID().toString();
 
-        // Revoke previous active tokens in this family so old access/refresh tokens cannot linger
+        // Revoke previous active refresh tokens in this family before storing the rotated one.
         tokenRepository.revokeTokenFamily(familyId, now);
 
-        IssuedPair pair = persistTokenPair(user, familyId, now);
+        IssuedPair pair = issueStatelessAccessAndPersistRefresh(user, familyId, now);
         storedToken.setExpired(true);
         storedToken.setRevoked(true);
         storedToken.setRevokedAt(now);
         storedToken.setReplacedById(pair.refreshEntity().getId());
         tokenRepository.save(storedToken);
 
-        refreshCookieService.addRefreshCookie(response, pair.rawRefreshToken());
+        setAuthCookies(response, pair);
         return pair.response();
     }
 
@@ -159,27 +162,17 @@ public class AuthenticationService {
     }
 
     private AuthenticationResponse issueTokenPair(User user, String familyId, HttpServletResponse response) {
-        IssuedPair pair = persistTokenPair(user, familyId, Instant.now());
-        refreshCookieService.addRefreshCookie(response, pair.rawRefreshToken());
+        IssuedPair pair = issueStatelessAccessAndPersistRefresh(user, familyId, Instant.now());
+        setAuthCookies(response, pair);
         return pair.response();
     }
 
-    private IssuedPair persistTokenPair(User user, String familyId, Instant now) {
+    /**
+     * Issues a stateless signed access JWT (NOT persisted in PostgreSQL) and persists only the
+     * SHA-256 digest of a new cryptographically random opaque refresh token.
+     */
+    private IssuedPair issueStatelessAccessAndPersistRefresh(User user, String familyId, Instant now) {
         JwtService.IssuedAccessToken accessToken = jwtService.issueAccessToken(user);
-
-        Token accessEntity = Token.builder()
-                .user(user)
-                .tokenCategory(TokenCategory.ACCESS)
-                .tokenType(TokenType.BEARER)
-                .jti(accessToken.jti())
-                .tokenHash(tokenHashService.sha256Hex(accessToken.jti()))
-                .familyId(familyId)
-                .issuedAt(accessToken.issuedAt())
-                .expiresAt(accessToken.expiresAt())
-                .expired(false)
-                .revoked(false)
-                .build();
-        tokenRepository.save(accessEntity);
 
         String rawRefreshToken = tokenHashService.generateOpaqueToken();
         Instant refreshExpiresAt = now.plusMillis(jwtProperties.getRefreshToken().getExpiration());
@@ -197,18 +190,27 @@ public class AuthenticationService {
         Token savedRefresh = tokenRepository.save(refreshEntity);
 
         AuthenticationResponse response = AuthenticationResponse.builder()
-                .accessToken(accessToken.tokenValue())
-                .tokenType("Bearer")
-                .expiresIn(accessToken.expiresInSeconds())
                 .name(user.getUsername())
                 .role(user.getRole().name())
+                .expiresIn(accessToken.expiresInSeconds())
                 .build();
 
-        return new IssuedPair(response, rawRefreshToken, savedRefresh);
+        return new IssuedPair(response, accessToken.tokenValue(), rawRefreshToken, savedRefresh);
+    }
+
+    private void setAuthCookies(HttpServletResponse response, IssuedPair pair) {
+        accessTokenCookieService.addAccessCookie(response, pair.rawAccessToken());
+        refreshCookieService.addRefreshCookie(response, pair.rawRefreshToken());
+    }
+
+    private void clearAuthCookies(HttpServletResponse response) {
+        accessTokenCookieService.clearAccessCookie(response);
+        refreshCookieService.clearRefreshCookie(response);
     }
 
     private record IssuedPair(
             AuthenticationResponse response,
+            String rawAccessToken,
             String rawRefreshToken,
             Token refreshEntity) {
     }

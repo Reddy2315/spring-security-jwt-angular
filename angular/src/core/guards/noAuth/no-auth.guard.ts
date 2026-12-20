@@ -10,8 +10,13 @@ export const noAuthGuard: CanActivateFn = () => {
   return authService
     .initializeSession()
     .pipe(
-      map((authenticated) =>
-        authenticated ? router.createUrlTree(['/']) : true
-      )
+      map((authenticated) => {
+        if (!authenticated) {
+          return true;
+        }
+        return router.createUrlTree([
+          authService.hasRole('ADMIN') ? '/admin' : '/dashboard',
+        ]);
+      })
     );
 };

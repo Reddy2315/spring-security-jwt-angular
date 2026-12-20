@@ -1,7 +1,6 @@
 package com.security.jwt.config;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 
 import javax.crypto.SecretKey;
@@ -23,7 +22,6 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
-import com.security.jwt.repository.TokenRepository;
 
 @Configuration
 public class JwtConfig {
@@ -34,8 +32,12 @@ public class JwtConfig {
         return new NimbusJwtEncoder(new ImmutableSecret<>(secretKey));
     }
 
+    /**
+     * Strictly stateless access-JWT validation: verifies HS256 signature, timestamps (exp/nbf),
+     * issuer, audience, JWT typ header, and token_type=ACCESS without any database lookup.
+     */
     @Bean
-    public JwtDecoder jwtDecoder(JwtProperties properties, TokenRepository tokenRepository) {
+    public JwtDecoder jwtDecoder(JwtProperties properties) {
         SecretKey secretKey = properties.resolveSecretKey();
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(secretKey)
                 .macAlgorithm(MacAlgorithm.HS256)
@@ -60,22 +62,13 @@ public class JwtConfig {
             return OAuth2TokenValidatorResult.failure(
                     new OAuth2Error("invalid_token", "Token is not an access token", null));
         };
-        OAuth2TokenValidator<Jwt> revocationValidator = jwt -> {
-            String jti = jwt.getId();
-            if (jti != null && !jti.isBlank() && tokenRepository.isAccessTokenActive(jti, Instant.now())) {
-                return OAuth2TokenValidatorResult.success();
-            }
-            return OAuth2TokenValidatorResult.failure(
-                    new OAuth2Error("invalid_token", "Token has been revoked or expired", null));
-        };
 
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 timestampValidator,
                 issuerValidator,
                 typeValidator,
                 audienceValidator,
-                tokenTypeClaimValidator,
-                revocationValidator));
+                tokenTypeClaimValidator));
 
         return decoder;
     }

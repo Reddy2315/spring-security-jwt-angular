@@ -1,7 +1,6 @@
 package com.security.jwt.controllers;
 
-import java.util.Map;
-
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -30,17 +29,18 @@ public class AuthController {
     private final AuthenticationService service;
 
     @GetMapping("/csrf")
-    public ResponseEntity<Map<String, String>> csrf(CsrfToken csrfToken) {
-        return ResponseEntity.ok(Map.of(
-                "headerName", csrfToken.getHeaderName(),
-                "parameterName", csrfToken.getParameterName(),
-                "token", csrfToken.getToken()));
+    public ResponseEntity<Void> csrf(CsrfToken csrfToken, HttpServletResponse response) {
+        // Trigger cookie emission via CookieCsrfTokenRepository without returning the token in JSON.
+        csrfToken.getToken();
+        applyNoCacheHeaders(response);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/register")
     public ResponseEntity<AuthenticationResponse> register(
             @Valid @RequestBody RegisterRequest request,
             HttpServletResponse response) {
+        applyNoCacheHeaders(response);
         return ResponseEntity.ok(service.register(request, response));
     }
 
@@ -48,6 +48,7 @@ public class AuthController {
     public ResponseEntity<AuthenticationResponse> login(
             @Valid @RequestBody AuthenticationRequest request,
             HttpServletResponse response) {
+        applyNoCacheHeaders(response);
         return ResponseEntity.ok(service.login(request, response));
     }
 
@@ -55,11 +56,17 @@ public class AuthController {
     public ResponseEntity<AuthenticationResponse> refreshToken(
             HttpServletRequest request,
             HttpServletResponse response) {
+        applyNoCacheHeaders(response);
         return ResponseEntity.ok(service.refreshToken(request, response));
     }
 
     @GetMapping("/me")
     public ResponseEntity<UserResponse> currentUser(Authentication authentication) {
         return ResponseEntity.ok(service.getCurrentUser(authentication.getName()));
+    }
+
+    private void applyNoCacheHeaders(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader(HttpHeaders.PRAGMA, "no-cache");
     }
 }

@@ -31,12 +31,14 @@ application:
       secret-key:
         # Test-only Base64-encoded 256-bit key (never used in production)
         value: dGVzdC1vbmx5LWp3dC1zZWNyZXQta2V5LWF0LWxlYXN0LTMyLWJ5dGVzLWxvbmctMTIzNDU2
-        expiration: 900000
+        expiration: 300000
       refresh-token:
         expiration: 604800000
       issuer: spring-security-jwt-test
       audience: spring-security-jwt-angular-test
       cookie:
+        access-name: access_token
+        access-path: /api/v1
         name: refresh_token
         secure: false
         same-site: Lax

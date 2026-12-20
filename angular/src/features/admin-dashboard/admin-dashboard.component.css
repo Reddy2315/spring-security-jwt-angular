@@ -1,0 +1,78 @@
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.stat-card {
+  position: relative;
+  padding: 20px;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  border-top: 4px solid #3f51b5;
+}
+
+.stat-user {
+  border-top-color: #0284c7;
+}
+
+.stat-admin {
+  border-top-color: #d97706;
+}
+
+.stat-client {
+  border-top-color: #7c3aed;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: #6b7280;
+  font-weight: 500;
+}
+
+.stat-value {
+  font-size: 32px;
+  font-weight: 600;
+  color: #111827;
+  margin-top: 8px;
+}
+
+.stat-icon {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  font-size: 36px;
+  width: 36px;
+  height: 36px;
+  color: rgba(15, 23, 42, 0.12);
+}
+
+.cta-card {
+  margin-top: 24px;
+  padding: 20px 24px;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.cta-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.cta-content h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: #111827;
+}
+
+.cta-content p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #6b7280;
+}

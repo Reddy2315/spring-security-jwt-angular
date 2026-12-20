@@ -1,8 +1,11 @@
-import { Component, DestroyRef, inject } from '@angular/core';
+import { Component, DestroyRef, computed, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDividerModule } from '@angular/material/divider';
+import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatToolbarModule } from '@angular/material/toolbar';
-import { Router, RouterLink } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { AuthService } from 'src/core/services/auth/auth.service';
 
 @Component({
@@ -10,12 +13,28 @@ import { AuthService } from 'src/core/services/auth/auth.service';
   templateUrl: './navbar.component.html',
   styleUrls: ['./navbar.component.css'],
   standalone: true,
-  imports: [MatToolbarModule, MatButtonModule, RouterLink],
+  imports: [
+    MatToolbarModule,
+    MatButtonModule,
+    MatIconModule,
+    MatMenuModule,
+    MatDividerModule,
+    RouterLink,
+    RouterLinkActive,
+  ],
 })
 export class NavbarComponent {
   readonly authService = inject(AuthService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly isAdmin = computed(() => this.authService.userRole() === 'ADMIN');
+  readonly brandLink = computed(() => {
+    if (!this.authService.isAuthenticated()) {
+      return '/login';
+    }
+    return this.isAdmin() ? '/admin' : '/dashboard';
+  });
 
   logoutError = '';
   isLoggingOut = false;

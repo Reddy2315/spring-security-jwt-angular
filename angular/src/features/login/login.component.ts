@@ -46,10 +46,10 @@ export class LoginComponent {
       .login(this.validateForm.getRawValue())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: () => {
+        next: (response) => {
           this.isSubmitting = false;
           this.validateForm.reset();
-          this.router.navigate(['/']);
+          this.router.navigate([response.role === 'ADMIN' ? '/admin' : '/dashboard']);
         },
         error: (err: HttpErrorResponse) => {
           this.isSubmitting = false;

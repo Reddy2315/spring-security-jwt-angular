@@ -9,7 +9,8 @@ describe('noAuthGuard', () => {
   let router: Router;
 
   beforeEach(() => {
-    authServiceSpy = jasmine.createSpyObj<AuthService>('AuthService', ['initializeSession']);
+    authServiceSpy = jasmine.createSpyObj<AuthService>('AuthService', ['initializeSession', 'hasRole']);
+    authServiceSpy.hasRole.and.returnValue(false);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -28,12 +29,18 @@ describe('noAuthGuard', () => {
     });
   });
 
-  it('redirects to / when user is already authenticated', (done) => {
+  it('redirects to /dashboard for USER and /admin for ADMIN when already authenticated', (done) => {
     authServiceSpy.initializeSession.and.returnValue(of(true));
+    authServiceSpy.hasRole.and.returnValue(false);
     const result = TestBed.runInInjectionContext(() => noAuthGuard({} as never, {} as never));
     (result as Observable<boolean | UrlTree>).subscribe((value) => {
-      expect(router.serializeUrl(value as UrlTree)).toBe('/');
-      done();
+      expect(router.serializeUrl(value as UrlTree)).toBe('/dashboard');
+      authServiceSpy.hasRole.and.returnValue(true);
+      const adminResult = TestBed.runInInjectionContext(() => noAuthGuard({} as never, {} as never));
+      (adminResult as Observable<boolean | UrlTree>).subscribe((adminValue) => {
+        expect(router.serializeUrl(adminValue as UrlTree)).toBe('/admin');
+        done();
+      });
     });
   });
 });

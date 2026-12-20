@@ -23,8 +23,6 @@ public interface TokenRepository extends JpaRepository<Token, Long> {
             """)
     List<Token> findAllValidTokensByUser(@Param("userId") Integer userId);
 
-    Optional<Token> findByJtiAndTokenCategory(String jti, TokenCategory tokenCategory);
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select t from Token t
@@ -35,16 +33,6 @@ public interface TokenRepository extends JpaRepository<Token, Long> {
             @Param("category") TokenCategory category);
 
     Optional<Token> findByTokenHashAndTokenCategory(String tokenHash, TokenCategory tokenCategory);
-
-    @Query("""
-            select count(t) > 0 from Token t
-            where t.jti = :jti
-              and t.tokenCategory = com.security.jwt.models.token.TokenCategory.ACCESS
-              and t.expired = false
-              and t.revoked = false
-              and (t.expiresAt is null or t.expiresAt > :now)
-            """)
-    boolean isAccessTokenActive(@Param("jti") String jti, @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true)
     @Query("""
@@ -61,6 +49,13 @@ public interface TokenRepository extends JpaRepository<Token, Long> {
             where t.user.id = :userId and (t.expired = false or t.revoked = false)
             """)
     int revokeAllUserTokens(@Param("userId") Integer userId, @Param("revokedAt") Instant revokedAt);
+
+    @Modifying
+    @Query("""
+            delete from Token t
+            where t.user.id = :userId
+            """)
+    int deleteAllByUserId(@Param("userId") Integer userId);
 
     @Modifying
     @Query("""

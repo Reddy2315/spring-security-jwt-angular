@@ -29,27 +29,20 @@ export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = environment.apiUrl;
 
-  // Access token is kept strictly in memory — never persisted in localStorage.
-  private readonly accessTokenSignal = signal<string | null>(null);
+  // Both access and refresh tokens live strictly in HttpOnly cookies; Angular stores metadata only.
   private readonly currentUserSignal = signal<SessionUser | null>(null);
   private readonly sessionInitializedSignal = signal(false);
 
   private initRequest$: Observable<boolean> | null = null;
-  private refreshInFlight$: Observable<string | null> | null = null;
+  private refreshInFlight$: Observable<boolean> | null = null;
 
   readonly currentUser = this.currentUserSignal.asReadonly();
-  readonly isAuthenticated = computed(
-    () => this.currentUserSignal() !== null && this.accessTokenSignal() !== null
-  );
+  readonly isAuthenticated = computed(() => this.currentUserSignal() !== null);
   readonly userRole = computed(() => this.currentUserSignal()?.role ?? null);
   readonly sessionInitialized = this.sessionInitializedSignal.asReadonly();
 
   getApiUrl(): string {
     return this.apiUrl;
-  }
-
-  getToken(): string | null {
-    return this.accessTokenSignal();
   }
 
   isLoggedIn(): boolean {
@@ -84,7 +77,6 @@ export class AuthService {
     }
 
     this.initRequest$ = this.refreshAccessToken().pipe(
-      map((token) => token !== null),
       catchError(() => {
         this.clearSession();
         return of(false);
@@ -150,8 +142,9 @@ export class AuthService {
 
   /**
    * Performs single-flight silent token rotation using the HttpOnly refresh cookie.
+   * Returns true if the backend rotated both HttpOnly auth cookies cleanly.
    */
-  refreshAccessToken(): Observable<string | null> {
+  refreshAccessToken(): Observable<boolean> {
     if (this.refreshInFlight$) {
       return this.refreshInFlight$;
     }
@@ -166,11 +159,11 @@ export class AuthService {
       ),
       map((response) => {
         this.applyAuthResponse(response);
-        return response.access_token;
+        return true;
       }),
       catchError(() => {
         this.clearSession();
-        return of(null);
+        return of(false);
       }),
       finalize(() => {
         this.refreshInFlight$ = null;
@@ -195,13 +188,11 @@ export class AuthService {
   }
 
   clearSession(): void {
-    this.accessTokenSignal.set(null);
     this.currentUserSignal.set(null);
     this.sessionInitializedSignal.set(true);
   }
 
   private applyAuthResponse(response: AuthenticationResponse): void {
-    this.accessTokenSignal.set(response.access_token);
     this.currentUserSignal.set({
       username: response.name,
       role: response.role,

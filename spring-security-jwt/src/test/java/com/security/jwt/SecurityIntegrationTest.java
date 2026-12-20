@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -43,7 +44,6 @@ import com.security.jwt.services.TokenCleanupService;
 import com.security.jwt.services.TokenHashService;
 
 import jakarta.servlet.http.Cookie;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest
@@ -85,16 +85,38 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void publicRegisterAssignsUserRoleAndSetsHttpOnlyRefreshCookie() throws Exception {
+    void csrfEndpointSetsCookieWithoutReturningTokenInBody() throws Exception {
+        MvcResult result = mockMvc.perform(get("/auth/csrf"))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn();
+
+        Cookie cookie = result.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(cookie).isNotNull();
+        assertThat(cookie.getPath()).isEqualTo("/");
+        assertThat(cookie.isHttpOnly()).isFalse();
+        assertThat(cookie.getAttribute("SameSite")).isEqualTo("Lax");
+    }
+
+    @Test
+    void publicRegisterSetsHttpOnlyAccessAndRefreshCookiesAndOmitsTokensFromJson() throws Exception {
+        CsrfPair csrf = fetchCsrf();
+
         MvcResult result = mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"alice\",\"password\":\"StrongPass123!\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.access_token").isNotEmpty())
-                .andExpect(jsonPath("$.token_type").value("Bearer"))
                 .andExpect(jsonPath("$.name").value("alice"))
                 .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.expires_in").value(300))
+                .andExpect(jsonPath("$.access_token").doesNotExist())
                 .andExpect(jsonPath("$.refresh_token").doesNotExist())
+                .andExpect(jsonPath("$.token_type").doesNotExist())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Pragma", "no-cache"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("X-Frame-Options", "DENY"))
                 .andReturn();
@@ -102,31 +124,64 @@ class SecurityIntegrationTest {
         List<String> setCookies = result.getResponse().getHeaders(HttpHeaders.SET_COOKIE);
         assertThat(setCookies)
                 .anySatisfy(c -> assertThat(c)
+                        .contains("access_token=")
+                        .contains("HttpOnly")
+                        .contains("Path=/api/v1")
+                        .contains("Max-Age=300")
+                        .contains("SameSite=Lax")
+                        .doesNotContain("Domain="))
+                .anySatisfy(c -> assertThat(c)
                         .contains("refresh_token=")
                         .contains("HttpOnly")
-                        .contains("Path=/api/v1/auth"));
+                        .contains("Path=/api/v1/auth")
+                        .contains("Max-Age=604800")
+                        .contains("SameSite=Lax")
+                        .doesNotContain("Domain="));
 
+        Cookie accessCookie = result.getResponse().getCookie("access_token");
         Cookie refreshCookie = result.getResponse().getCookie("refresh_token");
+        assertThat(accessCookie).isNotNull();
         assertThat(refreshCookie).isNotNull();
 
-        // Confirm raw refresh token is NEVER stored in the database (only SHA-256 hash)
+        // Only SHA-256 hash of REFRESH token is persisted; ZERO ACCESS rows are created.
         List<Token> storedTokens = tokenRepository.findAll();
         assertThat(storedTokens)
-                .hasSize(2)
-                .allSatisfy(t -> assertThat(t.getToken()).isNull());
-        assertThat(storedTokens)
-                .anyMatch(t -> t.getTokenCategory() == TokenCategory.REFRESH
-                        && tokenHashService.sha256Hex(refreshCookie.getValue()).equals(t.getTokenHash()));
+                .hasSize(1)
+                .allSatisfy(t -> {
+                    assertThat(t.getTokenCategory()).isEqualTo(TokenCategory.REFRESH);
+                    assertThat(t.getToken()).isNull();
+                    assertThat(t.getTokenHash()).isEqualTo(tokenHashService.sha256Hex(refreshCookie.getValue()));
+                });
+
+        // Access cookie authenticates protected endpoint; Authorization: Bearer header is IGNORED.
+        mockMvc.perform(get("/auth/me").cookie(accessCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("alice"));
+
+        mockMvc.perform(get("/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessCookie.getValue()))
+                .andExpect(status().isUnauthorized());
+
+        // Sending refresh_token cookie as access_token must be rejected.
+        mockMvc.perform(get("/auth/me")
+                        .cookie(new Cookie("access_token", refreshCookie.getValue())))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
     void publicRegisterRejectsAdminAndClientRoles() throws Exception {
+        CsrfPair csrf = fetchCsrf();
+
         mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"eviladmin\",\"password\":\"StrongPass123!\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"evilclient\",\"password\":\"StrongPass123!\",\"role\":\"CLIENT\"}"))
                 .andExpect(status().isForbidden());
@@ -137,17 +192,25 @@ class SecurityIntegrationTest {
 
     @Test
     void publicRegisterRejectsDuplicateUsernameAndWeakInput() throws Exception {
+        CsrfPair csrf = fetchCsrf();
+
         mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"bob\",\"password\":\"StrongPass123!\",\"role\":\"USER\"}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"bob\",\"password\":\"AnotherPass123!\"}"))
                 .andExpect(status().isConflict());
 
         mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"ab\",\"password\":\"short\"}"))
                 .andExpect(status().isBadRequest())
@@ -155,33 +218,60 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void loginSuccessAndFailure() throws Exception {
+    void loginSuccessFailureAndRequiresCsrf() throws Exception {
         seedUser("charlie", "StrongPass123!", Role.USER);
+        CsrfPair csrf = fetchCsrf();
+
+        // Missing or invalid CSRF on login and register must be rejected with 403.
+        mockMvc.perform(post("/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"charlie\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/auth/login")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), "invalid-csrf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"charlie\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"nocsrf\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/auth/login")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"charlie\",\"password\":\"WrongPassword!\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Invalid credentials"));
 
         mockMvc.perform(post("/auth/login")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"nobody\",\"password\":\"StrongPass123!\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("Invalid credentials"));
 
         MvcResult ok = mockMvc.perform(post("/auth/login")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"charlie\",\"password\":\"StrongPass123!\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.access_token").isNotEmpty())
                 .andExpect(jsonPath("$.name").value("charlie"))
                 .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.expires_in").value(300))
+                .andExpect(jsonPath("$.access_token").doesNotExist())
+                .andExpect(jsonPath("$.refresh_token").doesNotExist())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn();
 
-        String accessToken = extractField(ok, "access_token");
-        mockMvc.perform(get("/auth/me")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+        Cookie accessCookie = ok.getResponse().getCookie("access_token");
+        assertThat(accessCookie).isNotNull();
+
+        mockMvc.perform(get("/auth/me").cookie(accessCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("charlie"))
                 .andExpect(jsonPath("$.role").value("USER"))
@@ -189,199 +279,267 @@ class SecurityIntegrationTest {
     }
 
     @Test
-    void rejectsExpiredInvalidIssuerInvalidAudienceAndTamperedJwt() throws Exception {
+    void rejectsExpiredInvalidIssuerInvalidAudienceWrongTypeAndTamperedAccessCookie() throws Exception {
         User user = seedUser("dana", "StrongPass123!", Role.USER);
         Instant now = Instant.now();
 
-        String expiredJwt = signCustomJwt(
-                user.getUsername(),
-                jwtProperties.getIssuer(),
-                jwtProperties.getAudience(),
-                now.minus(10, ChronoUnit.MINUTES),
-                now.minus(5, ChronoUnit.MINUTES),
-                "ACCESS");
+        String expiredJwt = signCustomJwt(user.getUsername(), jwtProperties.getIssuer(), jwtProperties.getAudience(),
+                now.minus(10, ChronoUnit.MINUTES), now.minus(5, ChronoUnit.MINUTES), "ACCESS");
+        String wrongIssuerJwt = signCustomJwt(user.getUsername(), "wrong-issuer", jwtProperties.getAudience(),
+                now, now.plus(5, ChronoUnit.MINUTES), "ACCESS");
+        String wrongAudienceJwt = signCustomJwt(user.getUsername(), jwtProperties.getIssuer(), "wrong-audience",
+                now, now.plus(5, ChronoUnit.MINUTES), "ACCESS");
+        String refreshClaimJwt = signCustomJwt(user.getUsername(), jwtProperties.getIssuer(), jwtProperties.getAudience(),
+                now, now.plus(5, ChronoUnit.MINUTES), "REFRESH");
 
-        String wrongIssuerJwt = signCustomJwt(
-                user.getUsername(),
-                "wrong-issuer",
-                jwtProperties.getAudience(),
-                now,
-                now.plus(5, ChronoUnit.MINUTES),
-                "ACCESS");
-
-        String wrongAudienceJwt = signCustomJwt(
-                user.getUsername(),
-                jwtProperties.getIssuer(),
-                "wrong-audience",
-                now,
-                now.plus(5, ChronoUnit.MINUTES),
-                "ACCESS");
-
-        String refreshClaimJwt = signCustomJwt(
-                user.getUsername(),
-                jwtProperties.getIssuer(),
-                jwtProperties.getAudience(),
-                now,
-                now.plus(5, ChronoUnit.MINUTES),
-                "REFRESH");
-
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredJwt))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + wrongIssuerJwt))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + wrongAudienceJwt))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + refreshClaimJwt))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer not.a.valid.jwt"))
-                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me").cookie(new Cookie("access_token", expiredJwt))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me").cookie(new Cookie("access_token", wrongIssuerJwt))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me").cookie(new Cookie("access_token", wrongAudienceJwt))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me").cookie(new Cookie("access_token", refreshClaimJwt))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/auth/me").cookie(new Cookie("access_token", "not.a.valid.jwt"))).andExpect(status().isUnauthorized());
     }
 
     @Test
-    void refreshTokenRequiresCsrfRotatesAtomicallyAndDetectsReuse() throws Exception {
-        MvcResult loginResult = mockMvc.perform(post("/auth/register")
+    void refreshTokenRequiresCsrfRotatesBothCookiesAndDetectsReuse() throws Exception {
+        CsrfPair csrf = fetchCsrf();
+        MvcResult registerResult = mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"eve\",\"password\":\"StrongPass123!\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
 
-        Cookie initialRefreshCookie = loginResult.getResponse().getCookie("refresh_token");
+        Cookie initialRefreshCookie = registerResult.getResponse().getCookie("refresh_token");
         assertThat(initialRefreshCookie).isNotNull();
 
-        // Missing CSRF token must be rejected
-        mockMvc.perform(post("/auth/refresh-token")
-                        .cookie(initialRefreshCookie))
+        mockMvc.perform(post("/auth/refresh-token").cookie(initialRefreshCookie))
                 .andExpect(status().isForbidden());
 
-        CsrfPair csrf = fetchCsrf();
-
-        // Refresh succeeds and issues rotated refresh cookie + new access token
         MvcResult refreshResult = mockMvc.perform(post("/auth/refresh-token")
                         .cookie(initialRefreshCookie, csrf.cookie())
                         .header(csrf.headerName(), csrf.token()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.access_token").isNotEmpty())
+                .andExpect(jsonPath("$.name").value("eve"))
+                .andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.expires_in").value(300))
+                .andExpect(jsonPath("$.access_token").doesNotExist())
+                .andExpect(jsonPath("$.refresh_token").doesNotExist())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn();
 
         Cookie rotatedRefreshCookie = refreshResult.getResponse().getCookie("refresh_token");
-        String rotatedAccessToken = extractField(refreshResult, "access_token");
+        Cookie rotatedAccessCookie = refreshResult.getResponse().getCookie("access_token");
         assertThat(rotatedRefreshCookie).isNotNull();
+        assertThat(rotatedAccessCookie).isNotNull();
         assertThat(rotatedRefreshCookie.getValue()).isNotEqualTo(initialRefreshCookie.getValue());
 
-        // New access token works
-        mockMvc.perform(get("/users")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + rotatedAccessToken))
-                .andExpect(status().isOk());
+        mockMvc.perform(get("/auth/me").cookie(rotatedAccessCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("eve"));
 
-        // Reusing the OLD refresh token triggers reuse detection and revokes the entire family
-        mockMvc.perform(post("/auth/refresh-token")
+        // Reusing old refresh token revokes the entire refresh family and clears both cookies.
+        MvcResult reuseResult = mockMvc.perform(post("/auth/refresh-token")
                         .cookie(initialRefreshCookie, csrf.cookie())
                         .header(csrf.headerName(), csrf.token()))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andReturn();
+        assertThat(reuseResult.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+                .anySatisfy(c -> assertThat(c).contains("access_token=").contains("Max-Age=0"))
+                .anySatisfy(c -> assertThat(c).contains("refresh_token=").contains("Max-Age=0"));
 
-        // Rotated refresh token and access token in the same family are now revoked
         mockMvc.perform(post("/auth/refresh-token")
                         .cookie(rotatedRefreshCookie, csrf.cookie())
                         .header(csrf.headerName(), csrf.token()))
                 .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(get("/users")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + rotatedAccessToken))
-                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void logoutRevokesTokensAndClearsRefreshCookie() throws Exception {
+    void logoutRevokesRefreshFamilyClearsBothCookiesAndDocumentsStatelessTradeOff() throws Exception {
+        CsrfPair csrf = fetchCsrf();
         MvcResult registerResult = mockMvc.perform(post("/auth/register")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"frank\",\"password\":\"StrongPass123!\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
 
-        String accessToken = extractField(registerResult, "access_token");
+        Cookie accessCookie = registerResult.getResponse().getCookie("access_token");
         Cookie refreshCookie = registerResult.getResponse().getCookie("refresh_token");
-        CsrfPair csrf = fetchCsrf();
 
-        mockMvc.perform(post("/auth/logout")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                        .cookie(refreshCookie, csrf.cookie()))
+        mockMvc.perform(post("/auth/logout").cookie(accessCookie, refreshCookie, csrf.cookie()))
                 .andExpect(status().isForbidden());
 
         MvcResult logoutResult = mockMvc.perform(post("/auth/logout")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                        .cookie(refreshCookie, csrf.cookie())
+                        .cookie(accessCookie, refreshCookie, csrf.cookie())
                         .header(csrf.headerName(), csrf.token()))
                 .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn();
 
         assertThat(logoutResult.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
-                .anySatisfy(c -> assertThat(c).contains("refresh_token=").contains("Max-Age=0"));
+                .anySatisfy(c -> assertThat(c).contains("access_token=").contains("Path=/api/v1").contains("Max-Age=0"))
+                .anySatisfy(c -> assertThat(c).contains("refresh_token=").contains("Path=/api/v1/auth").contains("Max-Age=0"));
 
-        mockMvc.perform(get("/users")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
-                .andExpect(status().isUnauthorized());
-
+        // Refresh family is revoked immediately.
         mockMvc.perform(post("/auth/refresh-token")
                         .cookie(refreshCookie, csrf.cookie())
                         .header(csrf.headerName(), csrf.token()))
                 .andExpect(status().isUnauthorized());
+
+        // Documented stateless trade-off: a previously copied access JWT stays valid until its 5-min exp.
+        mockMvc.perform(get("/auth/me").cookie(accessCookie))
+                .andExpect(status().isOk());
     }
 
     @Test
-    void enforcesRoleBasedAccessControlForUserClientAndAdmin() throws Exception {
-        seedUser("user1", "StrongPass123!", Role.USER);
+    void enforcesRoleBasedAccessControlCsrfOnMutationsAndRevokesRefreshOnRoleChangeOrDelete() throws Exception {
+        User regularUser = seedUser("user1", "StrongPass123!", Role.USER);
         seedUser("client1", "StrongPass123!", Role.CLIENT);
-        seedUser("admin1", "StrongPass123!", Role.ADMIN);
+        User adminUser = seedUser("admin1", "StrongPass123!", Role.ADMIN);
 
-        String userToken = loginAndGetAccessToken("user1", "StrongPass123!");
-        String clientToken = loginAndGetAccessToken("client1", "StrongPass123!");
-        String adminToken = loginAndGetAccessToken("admin1", "StrongPass123!");
+        CsrfPair csrf = fetchCsrf();
+        AuthCookies userCookies = loginForCookies("user1", "StrongPass123!", csrf);
+        AuthCookies clientCookies = loginForCookies("client1", "StrongPass123!", csrf);
+        AuthCookies adminCookies = loginForCookies("admin1", "StrongPass123!", csrf);
 
-        // Unauthenticated requests
+        // Anonymous requests
+        mockMvc.perform(get("/auth/me")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/users")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/admin")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/admin/dashboard/summary")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/admin/users")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/admin/users/" + regularUser.getId())).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/admin/users")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"anon\",\"password\":\"StrongPass123!\",\"role\":\"USER\"}"))
+                .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/client")).andExpect(status().isUnauthorized());
 
-        // /users accessible to all authenticated roles without exposing password hashes
-        mockMvc.perform(get("/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].password").doesNotExist());
-
-        // /admin allowed only for ADMIN
-        mockMvc.perform(get("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)).andExpect(status().isOk());
-        mockMvc.perform(post("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)).andExpect(status().isOk());
-        mockMvc.perform(put("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)).andExpect(status().isOk());
-        mockMvc.perform(delete("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)).andExpect(status().isOk());
-
-        mockMvc.perform(get("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)).andExpect(status().isForbidden());
-        mockMvc.perform(get("/admin").header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)).andExpect(status().isForbidden());
-
-        // Protected admin provisioning endpoint
+        // Authenticated mutations WITHOUT CSRF must be rejected with 403.
         mockMvc.perform(post("/admin/users")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"newadmin\",\"password\":\"StrongPass123!\",\"role\":\"ADMIN\"}"))
+                        .content("{\"username\":\"nocsrf_admin\",\"password\":\"StrongPass123!\",\"role\":\"USER\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/admin/users/" + regularUser.getId() + "/role")
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"CLIENT\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/admin/users/" + regularUser.getId())
+                        .cookie(adminCookies.accessCookie(), csrf.cookie()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/client")
+                        .cookie(clientCookies.accessCookie(), csrf.cookie()))
                 .andExpect(status().isForbidden());
 
-        mockMvc.perform(post("/admin/users")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+        // USER access matrix
+        mockMvc.perform(get("/auth/me").cookie(userCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("user1"))
+                .andExpect(jsonPath("$.password").doesNotExist());
+        mockMvc.perform(get("/users").cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin").cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/dashboard/summary").cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users").cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users/" + adminUser.getId()).cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/client").cookie(userCookies.accessCookie())).andExpect(status().isForbidden());
+
+        // CLIENT access matrix
+        mockMvc.perform(get("/users").cookie(clientCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/admin/users").cookie(clientCookies.accessCookie())).andExpect(status().isForbidden());
+        mockMvc.perform(get("/client").cookie(clientCookies.accessCookie())).andExpect(status().isOk());
+        mockMvc.perform(post("/client").cookie(clientCookies.accessCookie(), csrf.cookie()).header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/client").cookie(clientCookies.accessCookie(), csrf.cookie()).header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/client").cookie(clientCookies.accessCookie(), csrf.cookie()).header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isOk());
+
+        // ADMIN directory includes ALL roles without password hashes
+        mockMvc.perform(get("/users").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].password").doesNotExist());
+        mockMvc.perform(get("/admin/dashboard/summary").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalUsers").value(3))
+                .andExpect(jsonPath("$.roleCounts.USER").value(1))
+                .andExpect(jsonPath("$.roleCounts.CLIENT").value(1))
+                .andExpect(jsonPath("$.roleCounts.ADMIN").value(1));
+        mockMvc.perform(get("/admin/users").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content[0].password").doesNotExist());
+        mockMvc.perform(get("/admin/users").param("role", "ADMIN").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].username").value("admin1"));
+        mockMvc.perform(get("/admin/users").param("search", "user").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+        mockMvc.perform(get("/admin/users").param("page", "0").param("size", "2").cookie(adminCookies.accessCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2));
+
+        // Admin user creation with CSRF
+        MvcResult created = mockMvc.perform(post("/admin/users")
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"newadmin\",\"password\":\"StrongPass123!\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.username").value("newadmin"))
                 .andExpect(jsonPath("$.role").value("ADMIN"))
-                .andExpect(jsonPath("$.password").doesNotExist());
+                .andReturn();
+        int createdId = jsonMapper.readTree(created.getResponse().getContentAsString()).get("id").asInt();
+        AuthCookies newAdminCookies = loginForCookies("newadmin", "StrongPass123!", csrf);
 
-        // /client allowed only for CLIENT (preserves class-level @PreAuthorize("hasRole('CLIENT')"))
-        mockMvc.perform(get("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)).andExpect(status().isOk());
-        mockMvc.perform(post("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)).andExpect(status().isOk());
-        mockMvc.perform(put("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)).andExpect(status().isOk());
-        mockMvc.perform(delete("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)).andExpect(status().isOk());
+        // Admin cannot demote or delete self
+        mockMvc.perform(put("/admin/users/" + adminUser.getId() + "/role")
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"USER\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(delete("/admin/users/" + adminUser.getId())
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isBadRequest());
 
-        // Method-level @PreAuthorize("hasAuthority('client:read')") overrides class-level hasRole('CLIENT'),
-        // and ADMIN grants client:* authorities (matching existing repo behavior and AccessComponent UI).
-        mockMvc.perform(get("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)).andExpect(status().isForbidden());
-        mockMvc.perform(get("/client").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)).andExpect(status().isOk());
+        // Demoting newadmin revokes its refresh family so it cannot refresh ADMIN authorities
+        mockMvc.perform(put("/admin/users/" + createdId + "/role")
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"USER\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("USER"));
+        mockMvc.perform(post("/auth/refresh-token")
+                        .cookie(newAdminCookies.refreshCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isUnauthorized());
+
+        // Re-login after demotion gives USER role and blocks /admin/users
+        AuthCookies demotedCookies = loginForCookies("newadmin", "StrongPass123!", csrf);
+        mockMvc.perform(get("/admin/users").cookie(demotedCookies.accessCookie()))
+                .andExpect(status().isForbidden());
+
+        // Deleting user blocks refresh
+        mockMvc.perform(delete("/admin/users/" + createdId)
+                        .cookie(adminCookies.accessCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/auth/refresh-token")
+                        .cookie(demotedCookies.refreshCookie(), csrf.cookie())
+                        .header(csrf.headerName(), csrf.token()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -426,32 +584,26 @@ class SecurityIntegrationTest {
                 .build());
     }
 
-    private String loginAndGetAccessToken(String username, String password) throws Exception {
+    private AuthCookies loginForCookies(String username, String password, CsrfPair csrf) throws Exception {
         MvcResult result = mockMvc.perform(post("/auth/login")
+                        .cookie(csrf.cookie())
+                        .header(csrf.headerName(), csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
-        return extractField(result, "access_token");
+        return new AuthCookies(
+                result.getResponse().getCookie("access_token"),
+                result.getResponse().getCookie("refresh_token"));
     }
 
     private CsrfPair fetchCsrf() throws Exception {
         MvcResult result = mockMvc.perform(get("/auth/csrf"))
-                .andExpect(status().isOk())
+                .andExpect(status().isNoContent())
                 .andReturn();
         Cookie cookie = result.getResponse().getCookie("XSRF-TOKEN");
         assertThat(cookie).isNotNull();
-        assertThat(cookie.getPath()).isEqualTo("/");
-        assertThat(cookie.getAttribute("SameSite")).isEqualTo("Lax");
-        assertThat(cookie).isNotNull();
-        JsonNode node = jsonMapper.readTree(result.getResponse().getContentAsString());
-        // SPAs (including Angular HttpClient) read the XSRF-TOKEN cookie value and send it in the header.
-        return new CsrfPair(cookie, node.get("headerName").asString(), cookie.getValue());
-    }
-
-    private String extractField(MvcResult result, String field) throws Exception {
-        JsonNode node = jsonMapper.readTree(result.getResponse().getContentAsString());
-        return node.get(field).asString();
+        return new CsrfPair(cookie, "X-XSRF-TOKEN", cookie.getValue());
     }
 
     private String signCustomJwt(
@@ -477,5 +629,8 @@ class SecurityIntegrationTest {
     }
 
     private record CsrfPair(Cookie cookie, String headerName, String token) {
+    }
+
+    private record AuthCookies(Cookie accessCookie, Cookie refreshCookie) {
     }
 }

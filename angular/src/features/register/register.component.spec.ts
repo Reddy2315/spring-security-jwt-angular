@@ -45,9 +45,9 @@ describe('RegisterComponent', () => {
     expect(component.validateForm.valid).toBeTrue();
   });
 
-  it('registers user and redirects to / on success', () => {
+  it('registers user and redirects to /dashboard on success', () => {
     authServiceSpy.register.and.returnValue(
-      of({ access_token: 'jwt', name: 'alice', role: 'USER' })
+      of({ name: 'alice', role: 'USER', expires_in: 300 })
     );
     component.validateForm.setValue({ username: 'alice', password: 'ValidPassword1!' });
     component.register();
@@ -56,7 +56,7 @@ describe('RegisterComponent', () => {
       username: 'alice',
       password: 'ValidPassword1!',
     });
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
+    expect(router.navigate).toHaveBeenCalledWith(['/dashboard']);
   });
 
   it('shows server error on registration failure', () => {

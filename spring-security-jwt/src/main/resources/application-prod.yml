@@ -10,6 +10,10 @@ application:
   security:
     jwt:
       cookie:
+        access-name: access_token
+        access-path: ${AUTH_ACCESS_COOKIE_PATH:/api/v1}
+        name: refresh_token
+        path: ${AUTH_COOKIE_PATH:/api/v1/auth}
         secure: ${AUTH_COOKIE_SECURE:true}
         same-site: ${AUTH_COOKIE_SAME_SITE:Strict}
     cors:

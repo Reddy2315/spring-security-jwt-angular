@@ -42,12 +42,14 @@ application:
     jwt:
       secret-key:
         value: ${JWT_SECRET}
-        expiration: ${JWT_EXPIRATION_MS:900000}
+        expiration: ${JWT_EXPIRATION_MS:300000}
       refresh-token:
         expiration: ${JWT_REFRESH_EXPIRATION_MS:604800000}
       issuer: ${JWT_ISSUER:spring-security-jwt}
       audience: ${JWT_AUDIENCE:spring-security-jwt-angular}
       cookie:
+        access-name: access_token
+        access-path: ${AUTH_ACCESS_COOKIE_PATH:/api/v1}
         name: refresh_token
         secure: ${AUTH_COOKIE_SECURE:true}
         same-site: ${AUTH_COOKIE_SAME_SITE:Lax}

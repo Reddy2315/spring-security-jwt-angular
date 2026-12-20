@@ -16,14 +16,13 @@ describe('authInterceptor', () => {
   let router: Router;
 
   beforeEach(() => {
+    document.cookie = 'XSRF-TOKEN=test-xsrf-cookie; Path=/';
     authServiceSpy = jasmine.createSpyObj<AuthService>('AuthService', [
       'getApiUrl',
-      'getToken',
       'refreshAccessToken',
       'clearSession',
     ]);
     authServiceSpy.getApiUrl.and.returnValue('/api/v1');
-    authServiceSpy.getToken.and.returnValue('initial-token');
 
     TestBed.configureTestingModule({
       providers: [
@@ -44,16 +43,26 @@ describe('authInterceptor', () => {
     httpMock.verify();
   });
 
-  it('attaches Bearer token and withCredentials to protected API requests', () => {
-    http.get('/api/v1/users').subscribe();
+  it('sends withCredentials without any Authorization header on protected API requests', () => {
+    http.get('/api/v1/auth/me').subscribe();
 
-    const req = httpMock.expectOne('/api/v1/users');
+    const req = httpMock.expectOne('/api/v1/auth/me');
     expect(req.request.withCredentials).toBeTrue();
-    expect(req.request.headers.get('Authorization')).toBe('Bearer initial-token');
-    req.flush([]);
+    expect(req.request.headers.has('Authorization')).toBeFalse();
+    req.flush({ id: 1, username: 'alice', role: 'USER' });
   });
 
-  it('does not attach Bearer or trigger refresh on public login 401', () => {
+  it('attaches X-XSRF-TOKEN header and withCredentials on mutating API requests', () => {
+    http.post('/api/v1/admin/users', { username: 'bob' }).subscribe();
+
+    const req = httpMock.expectOne('/api/v1/admin/users');
+    expect(req.request.withCredentials).toBeTrue();
+    expect(req.request.headers.has('Authorization')).toBeFalse();
+    expect(req.request.headers.get('X-XSRF-TOKEN')).toBe('test-xsrf-cookie');
+    req.flush({});
+  });
+
+  it('does not trigger refresh on public login 401', () => {
     let errored = false;
     http.post('/api/v1/auth/login', { username: 'a', password: 'b' }).subscribe({
       error: () => {
@@ -63,6 +72,7 @@ describe('authInterceptor', () => {
 
     const req = httpMock.expectOne('/api/v1/auth/login');
     expect(req.request.headers.has('Authorization')).toBeFalse();
+    expect(req.request.headers.get('X-XSRF-TOKEN')).toBe('test-xsrf-cookie');
     req.flush({ message: 'Invalid credentials' }, { status: 401, statusText: 'Unauthorized' });
 
     expect(errored).toBeTrue();
@@ -71,50 +81,47 @@ describe('authInterceptor', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
-  it('refreshes and retries once when a protected API request returns 401', () => {
-    authServiceSpy.refreshAccessToken.and.returnValue(of('refreshed-token'));
+  it('refreshes cookies and retries once without Authorization header on 401', () => {
+    authServiceSpy.refreshAccessToken.and.returnValue(of(true));
 
     let result: unknown;
-    http.get('/api/v1/users').subscribe((data) => {
+    http.get('/api/v1/auth/me').subscribe((data) => {
       result = data;
     });
 
-    const first = httpMock.expectOne('/api/v1/users');
-    first.flush({}, { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
 
-    const retry = httpMock.expectOne('/api/v1/users');
-    expect(retry.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
-    retry.flush([{ id: 1, username: 'alice', role: 'USER' }]);
+    const retry = httpMock.expectOne('/api/v1/auth/me');
+    expect(retry.request.withCredentials).toBeTrue();
+    expect(retry.request.headers.has('Authorization')).toBeFalse();
+    retry.flush({ id: 1, username: 'alice', role: 'USER' });
 
     expect(authServiceSpy.refreshAccessToken).toHaveBeenCalledTimes(1);
-    expect(result).toEqual([{ id: 1, username: 'alice', role: 'USER' }]);
+    expect(result).toEqual({ id: 1, username: 'alice', role: 'USER' });
   });
 
   it('clears session and redirects to /login when refresh fails', () => {
-    authServiceSpy.refreshAccessToken.and.returnValue(of(null));
+    authServiceSpy.refreshAccessToken.and.returnValue(of(false));
 
-    http.get('/api/v1/users').subscribe({ error: () => undefined });
-
-    httpMock.expectOne('/api/v1/users').flush({}, { status: 401, statusText: 'Unauthorized' });
+    http.get('/api/v1/auth/me').subscribe({ error: () => undefined });
+    httpMock.expectOne('/api/v1/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
 
     expect(authServiceSpy.clearSession).toHaveBeenCalledTimes(1);
     expect(router.navigate).toHaveBeenCalledWith(['/login']);
   });
 
   it('does not loop infinitely if the retried request still returns 401', () => {
-    authServiceSpy.refreshAccessToken.and.returnValue(of('refreshed-token'));
+    authServiceSpy.refreshAccessToken.and.returnValue(of(true));
 
     let errored = false;
-    http.get('/api/v1/users').subscribe({
+    http.get('/api/v1/auth/me').subscribe({
       error: () => {
         errored = true;
       },
     });
 
-    httpMock.expectOne('/api/v1/users').flush({}, { status: 401, statusText: 'Unauthorized' });
-    const retry = httpMock.expectOne('/api/v1/users');
-    expect(retry.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
-    retry.flush({}, { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
+    httpMock.expectOne('/api/v1/auth/me').flush({}, { status: 401, statusText: 'Unauthorized' });
 
     expect(errored).toBeTrue();
     expect(authServiceSpy.refreshAccessToken).toHaveBeenCalledTimes(1);

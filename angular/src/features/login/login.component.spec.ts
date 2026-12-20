@@ -34,9 +34,9 @@ describe('LoginComponent', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('SuperSecretPassword!');
   });
 
-  it('navigates to / on successful login', () => {
+  it('navigates to /dashboard for USER and /admin for ADMIN on successful login', () => {
     authServiceSpy.login.and.returnValue(
-      of({ access_token: 'jwt', name: 'alice', role: 'USER' })
+      of({ name: 'alice', role: 'USER', expires_in: 300 })
     );
     component.validateForm.setValue({ username: 'alice', password: 'Password123!' });
     component.login();
@@ -45,7 +45,14 @@ describe('LoginComponent', () => {
       username: 'alice',
       password: 'Password123!',
     });
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
+    expect(router.navigate).toHaveBeenCalledWith(['/dashboard']);
+
+    authServiceSpy.login.and.returnValue(
+      of({ name: 'admin1', role: 'ADMIN', expires_in: 300 })
+    );
+    component.validateForm.setValue({ username: 'admin1', password: 'Password123!' });
+    component.login();
+    expect(router.navigate).toHaveBeenCalledWith(['/admin']);
   });
 
   it('displays error message on failed login', () => {

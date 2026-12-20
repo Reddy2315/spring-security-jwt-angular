@@ -1,0 +1,67 @@
+<div class="container page-shell">
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Welcome, {{ displayName }}</h1>
+      <p class="page-subtitle">Your personal account dashboard and workspace overview.</p>
+    </div>
+    <a mat-raised-button color="primary" routerLink="/profile">
+      <mat-icon aria-hidden="true">person</mat-icon>
+      My Profile
+    </a>
+  </div>
+
+  @if (loading) {
+    <mat-progress-bar mode="indeterminate" aria-label="Loading dashboard"></mat-progress-bar>
+  }
+
+  @if (errorMessage) {
+    <div class="error-message" role="alert">
+      {{ errorMessage }}
+      <button mat-button type="button" (click)="loadProfile()">Retry</button>
+    </div>
+  }
+
+  <div class="dashboard-grid">
+    <mat-card class="info-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar aria-hidden="true">badge</mat-icon>
+        <mat-card-title>Account Summary</mat-card-title>
+        <mat-card-subtitle>Verified from the backend session</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <dl class="detail-list">
+          <div class="detail-row">
+            <dt>Username</dt>
+            <dd>{{ displayName }}</dd>
+          </div>
+          @if (profile) {
+            <div class="detail-row">
+              <dt>Account ID</dt>
+              <dd>#{{ profile.id }}</dd>
+            </div>
+          }
+          <div class="detail-row">
+            <dt>Account Type</dt>
+            <dd><span [class]="roleBadgeClass(roleLabel)">{{ roleLabel }}</span></dd>
+          </div>
+        </dl>
+      </mat-card-content>
+      <mat-card-actions>
+        <a mat-button color="primary" routerLink="/profile">View full profile</a>
+      </mat-card-actions>
+    </mat-card>
+
+    <mat-card class="info-card">
+      <mat-card-header>
+        <mat-icon mat-card-avatar aria-hidden="true">verified_user</mat-icon>
+        <mat-card-title>Session Security</mat-card-title>
+        <mat-card-subtitle>How your sign-in session is protected</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <p class="card-copy">
+          Your session uses a short-lived in-memory access credential paired with a rotating HttpOnly refresh cookie and CSRF protection. No tokens are stored in browser localStorage or sessionStorage.
+        </p>
+      </mat-card-content>
+    </mat-card>
+  </div>
+</div>

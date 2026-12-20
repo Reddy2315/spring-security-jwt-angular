@@ -7,24 +7,20 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.ToString;
 
+/**
+ * Non-sensitive authentication metadata returned after login, registration, or refresh.
+ * Both access and refresh tokens are delivered strictly via HttpOnly Set-Cookie headers.
+ */
 @Data
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor
-@ToString(exclude = "accessToken")
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class AuthenticationResponse {
-    @JsonProperty("access_token")
-    private String accessToken;
-
-    @JsonProperty("token_type")
-    private String tokenType;
+    private String name;
+    private String role;
 
     @JsonProperty("expires_in")
     private Long expiresIn;
-
-    private String name;
-    private String role;
 }

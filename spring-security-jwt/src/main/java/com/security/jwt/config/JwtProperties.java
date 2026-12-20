@@ -41,7 +41,7 @@ public class JwtProperties {
     @Data
     public static class SecretKeyConfig {
         private String value;
-        private long expiration = 900_000L;
+        private long expiration = 300_000L;
     }
 
     @Data
@@ -51,6 +51,8 @@ public class JwtProperties {
 
     @Data
     public static class CookieConfig {
+        private String accessName = "access_token";
+        private String accessPath = "/api/v1";
         private String name = "refresh_token";
         private boolean secure = true;
         private String sameSite = "Lax";

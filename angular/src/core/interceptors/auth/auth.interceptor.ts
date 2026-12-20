@@ -36,7 +36,6 @@ function isApiRequest(url: string, apiUrl: string): boolean {
 
 function cloneWithSecurityHeaders(
   req: HttpRequest<unknown>,
-  accessToken: string | null,
   apiUrl: string
 ): HttpRequest<unknown> {
   if (!isApiRequest(req.url, apiUrl)) {
@@ -44,10 +43,6 @@ function cloneWithSecurityHeaders(
   }
 
   const headers: Record<string, string> = {};
-  if (accessToken && !isPublicAuthRequest(req.url)) {
-    headers['Authorization'] = `Bearer ${accessToken}`;
-  }
-
   const isMutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
     req.method.toUpperCase()
   );
@@ -69,11 +64,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const router = inject(Router);
   const apiUrl = authService.getApiUrl();
 
-  const securedReq = cloneWithSecurityHeaders(
-    req,
-    authService.getToken(),
-    apiUrl
-  );
+  const securedReq = cloneWithSecurityHeaders(req, apiUrl);
 
   return next(securedReq).pipe(
     catchError((error: unknown) => {
@@ -84,13 +75,13 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         !isPublicAuthRequest(req.url)
       ) {
         return authService.refreshAccessToken().pipe(
-          switchMap((newToken) => {
-            if (!newToken) {
+          switchMap((refreshed) => {
+            if (!refreshed) {
               authService.clearSession();
               router.navigate(['/login']);
               return throwError(() => error);
             }
-            const retryReq = cloneWithSecurityHeaders(req, newToken, apiUrl);
+            const retryReq = cloneWithSecurityHeaders(req, apiUrl);
             return next(retryReq).pipe(
               catchError((retryError: unknown) => {
                 if (
